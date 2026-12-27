@@ -1,0 +1,27 @@
+from fastapi.testclient import TestClient
+
+from inferpilot.api import create_app
+
+client = TestClient(create_app())
+
+
+def test_health_and_models() -> None:
+    assert client.get("/health").status_code == 200
+    response = client.get("/v1/models")
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+
+
+def test_route_and_mock_chat() -> None:
+    payload = {"messages": [{"role": "user", "content": "Hello"}]}
+    route = client.post("/v1/route", json=payload)
+    assert route.status_code == 200
+    assert route.json()["selected_model"] == "mock-small"
+    chat = client.post("/v1/chat/completions", json=payload)
+    assert chat.status_code == 200
+    assert chat.json()["mock_response"] is True
+
+
+def test_validation_error() -> None:
+    response = client.post("/v1/route", json={"messages": []})
+    assert response.status_code == 422
