@@ -5,63 +5,99 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException
 
 from inferpilot import __version__
-from inferpilot.config import get_settings
+from inferpilot.config import Settings, get_settings
+from inferpilot.gateway import InferenceGateway
 from inferpilot.logging import configure_logging
 from inferpilot.models import (
     ChatCompletionRequest,
     ChatCompletionResponse,
     ModelCapability,
+    ProviderStatus,
     RouteRequest,
     RouteResponse,
 )
 from inferpilot.providers.base import InferenceProvider
+from inferpilot.providers.errors import ProviderError
+from inferpilot.providers.gemini import GeminiProvider
 from inferpilot.providers.mock import default_providers
+from inferpilot.providers.ollama import OllamaProvider
+from inferpilot.providers.openai import OpenAIProvider
+from inferpilot.registry import ModelRegistry
 from inferpilot.routing import RoutingEngine
+from inferpilot.telemetry import TelemetryStore
+
+
+def _model_list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def configured_providers(settings: Settings) -> list[InferenceProvider]:
+    return [
+        *default_providers(),
+        OpenAIProvider(
+            settings.openai_api_key, settings.openai_base_url, _model_list(settings.openai_models)
+        ),
+        GeminiProvider(settings.gemini_api_key, _model_list(settings.gemini_models)),
+        OllamaProvider(settings.ollama_base_url, _model_list(settings.ollama_models)),
+    ]
 
 
 def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
-    active_providers = providers or default_providers()
-    capabilities = [
-        capability for provider in active_providers for capability in provider.capabilities()
-    ]
-    provider_by_name = {provider.name: provider for provider in active_providers}
-    engine = RoutingEngine(capabilities)
+    active_providers = providers or configured_providers(settings)
+    registry = ModelRegistry(active_providers, settings.pricing_json)
+    telemetry = TelemetryStore(settings.telemetry_db_path)
+    gateway = InferenceGateway(active_providers, registry, telemetry, settings)
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
-        description="Deterministic LLM inference routing gateway.",
+        description="Multi-provider LLM inference gateway. Live provider integrations are opt-in.",
     )
 
     @app.get("/health", tags=["system"])
-    def health() -> dict[str, str]:
+    async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
+    @app.get("/v1/providers", response_model=list[ProviderStatus], tags=["providers"])
+    async def provider_statuses() -> list[ProviderStatus]:
+        await registry.refresh()
+        return registry.statuses()
+
     @app.get("/v1/models", response_model=list[ModelCapability], tags=["models"])
-    def models() -> list[ModelCapability]:
-        return capabilities
+    async def models() -> list[ModelCapability]:
+        return registry.models()
 
     @app.post("/v1/route", response_model=RouteResponse, tags=["routing"])
-    def route(request: RouteRequest) -> RouteResponse:
-        return engine.route(request)
+    async def route(request: RouteRequest) -> RouteResponse:
+        return RoutingEngine(registry.models()).route(request)
 
     @app.post("/v1/chat/completions", response_model=ChatCompletionResponse, tags=["chat"])
-    def chat(request: ChatCompletionRequest) -> ChatCompletionResponse:
-        routed = engine.route(request)
-        if not routed.selected_model or not routed.selected_provider:
+    async def chat(request: ChatCompletionRequest) -> ChatCompletionResponse:
+        try:
+            _, result, _ = await gateway.complete(request)
+            return result.response
+        except ProviderError as exc:
             raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "no_eligible_model",
-                    "message": routed.rejection_reason,
-                    "trace": routed.trace,
-                },
+                status_code=422
+                if exc.classification in {"no_eligible_model", "spending_budget_exceeded"}
+                else 503,
+                detail={"code": exc.classification, "message": str(exc)},
+            ) from exc
+
+    @app.get("/v1/metrics/summary", tags=["telemetry"])
+    async def metrics_summary() -> dict[str, object]:
+        return await telemetry.summary()
+
+    @app.get("/v1/requests/{request_id}", tags=["telemetry"])
+    async def request_trace(request_id: str) -> dict[str, object]:
+        trace = await telemetry.get_request(request_id)
+        if trace is None:
+            raise HTTPException(
+                status_code=404,
+                detail={"code": "request_not_found", "message": "Request ID not found"},
             )
-        provider = provider_by_name[routed.selected_provider]
-        return provider.complete(
-            routed.selected_model, request.messages, request.constraints.max_output_tokens
-        )
+        return trace
 
     return app
 

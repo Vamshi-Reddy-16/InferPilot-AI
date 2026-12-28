@@ -1,6 +1,6 @@
 # InferPilot-AI
 
-InferPilot-AI is a Phase 1 foundation for a research-oriented LLM inference gateway. It contains a deterministic routing baseline, provider abstraction, FastAPI API, and reproducible offline evaluation harness. It deliberately does not claim that mock output or synthetic scores represent real model performance.
+InferPilot-AI is a research-oriented, production-minded LLM inference gateway. Phase 2 adds asynchronous Gemini, OpenAI-compatible, and Ollama adapters, dynamic availability discovery, bounded retries/fallbacks, and sanitized SQLite telemetry. Live providers remain opt-in; mock output and synthetic scores are never presented as real model performance.
 
 ## Architecture
 
@@ -11,7 +11,10 @@ src/inferpilot/
   logging.py             JSON structured logging
   models.py              Pydantic domain/API schemas
   routing.py             deterministic eligibility, ranking, and traces
-  providers/             provider contract and offline mock provider
+  registry.py            provider/model discovery and explicit status
+  gateway.py             deadlines, budgets, retries, and fallback execution
+  telemetry.py           sanitized SQLite request/attempt measurements
+  providers/             async SDK/HTTP adapters and offline mock provider
   evaluation/harness.py  synthetic fixture evaluation
 tests/                   routing, API, and evaluation tests
 ```
@@ -20,11 +23,10 @@ The routing engine estimates input tokens, applies context/cost/latency/quality 
 
 ## Installation and usage
 
-Python 3.12 is supported. From the repository root:
+Python 3.12 is required. The verified local environment is the `inferpilot` Conda environment:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
+conda activate inferpilot
 pip install ".[dev]"
 cp .env.example .env
 uvicorn inferpilot.main:app --reload
@@ -38,15 +40,30 @@ curl http://127.0.0.1:8000/v1/models
 curl -X POST http://127.0.0.1:8000/v1/route -H 'content-type: application/json' -d '{"messages":[{"role":"user","content":"Explain routing."}]}'
 ```
 
-The initial chat endpoint operates only with explicitly local deterministic mock providers. Future Gemini, OpenAI-compatible, and Ollama adapters should implement `InferenceProvider` without changing routing or API contracts.
+The chat endpoint uses real providers only when credentials/model configuration is present. Configure `INFERPILOT_OPENAI_API_KEY` plus `INFERPILOT_OPENAI_MODELS`, `INFERPILOT_GEMINI_API_KEY` plus `INFERPILOT_GEMINI_MODELS`, or `INFERPILOT_OLLAMA_MODELS` for a local Ollama instance. Provider SDKs use their current async APIs; model discovery is performed by `/v1/providers` for configured providers.
+
+Phase 2 endpoints include:
+
+- `GET /v1/providers` — configured, unavailable, healthy, or unconfigured status.
+- `GET /v1/models` — registered capability and pricing metadata.
+- `GET /v1/metrics/summary` — aggregate SQLite measurements.
+- `GET /v1/requests/{request_id}` — sanitized execution attempts and fallback trace.
+
+Intentional OpenAI compatibility deviation: routing controls (`policy`, `constraints`) are accepted, responses always include the provider and `mock_response` marker, and streaming is not implemented yet. Raw prompts and responses are not stored by default.
+
+Pricing metadata is never inferred. Supply it explicitly with `INFERPILOT_PRICING_JSON`, for example:
+
+```json
+{"your-model":{"input_cost_per_million":1.0,"output_cost_per_million":2.0,"source":"provider pricing page","effective_date":"2026-12-28"}}
+```
 
 ## Verification
 
 ```bash
-ruff check .
-ruff format --check .
-mypy src
-pytest -q
+conda run -n inferpilot ruff check .
+conda run -n inferpilot ruff format --check .
+conda run -n inferpilot python -m mypy src
+conda run -n inferpilot python -m pytest -q
 python -m inferpilot.evaluation.harness --json
 ```
 
@@ -54,6 +71,6 @@ The evaluation command uses synthetic fixtures and analytical model capability m
 
 ## Limitations and roadmap
 
-Token estimation is a transparent character-based heuristic, not a tokenizer. Quality and latency are configured capability metadata, not measured observations. The mock provider is not a proxy for an actual LLM. There is no persistence, streaming, auth, rate limiting, retries, telemetry backend, or frontend.
+Token estimation is a transparent character-based heuristic, not a tokenizer. Quality, latency, context, and pricing are unavailable until supplied by discovery/configuration; no values are fabricated. Provider time-to-first-token is unavailable for non-streaming calls. The mock provider is not a proxy for an actual LLM. There is no auth, streaming, distributed telemetry, or frontend. SQLite is intentionally local and single-process oriented.
 
-Phase 2 can add measured provider adapters, tokenizer-aware accounting, calibration data, richer evaluation datasets, and operational controls once those choices and data sources are defined.
+Phase 3 can add streaming, authentication/rate-limit controls, tokenizer-aware accounting, calibration data, richer evaluation datasets, and operational deployment controls once those choices and data sources are defined.

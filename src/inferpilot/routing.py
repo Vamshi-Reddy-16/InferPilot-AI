@@ -53,30 +53,44 @@ class RoutingEngine:
         ]
         candidates: list[RouteCandidate] = []
         for capability in self._capabilities:
-            cost = (
-                input_tokens * capability.input_cost_per_million
-                + output_tokens * capability.output_cost_per_million
-            ) / 1_000_000
+            cost = None
+            if (
+                capability.input_cost_per_million is not None
+                and capability.output_cost_per_million is not None
+            ):
+                cost = (
+                    input_tokens * capability.input_cost_per_million
+                    + output_tokens * capability.output_cost_per_million
+                ) / 1_000_000
             reasons: list[str] = []
             if not capability.supported:
                 reasons.append("model is unavailable")
             if input_tokens + output_tokens > capability.context_window:
                 reasons.append("context window is too small")
-            if (
-                request.constraints.max_latency_ms is not None
-                and capability.latency_ms > request.constraints.max_latency_ms
+            if request.constraints.max_latency_ms is not None and (
+                capability.latency_ms is None
+                or capability.latency_ms > request.constraints.max_latency_ms
             ):
-                reasons.append("latency constraint exceeded")
-            if (
-                request.constraints.max_cost_usd is not None
-                and cost > request.constraints.max_cost_usd
+                reasons.append(
+                    "latency is unavailable"
+                    if capability.latency_ms is None
+                    else "latency constraint exceeded"
+                )
+            if request.constraints.max_cost_usd is not None and (
+                cost is None or cost > request.constraints.max_cost_usd
             ):
-                reasons.append("cost constraint exceeded")
-            if (
-                request.constraints.min_quality_score is not None
-                and capability.quality_score < request.constraints.min_quality_score
+                reasons.append(
+                    "pricing is unavailable" if cost is None else "cost constraint exceeded"
+                )
+            if request.constraints.min_quality_score is not None and (
+                capability.quality_score is None
+                or capability.quality_score < request.constraints.min_quality_score
             ):
-                reasons.append("quality constraint not met")
+                reasons.append(
+                    "quality is unavailable"
+                    if capability.quality_score is None
+                    else "quality constraint not met"
+                )
             candidates.append(
                 RouteCandidate(
                     model_id=capability.model_id,
@@ -110,14 +124,28 @@ class RoutingEngine:
                 trace=trace,
                 rejection_reason=reason,
             )
-        max_cost = max(candidate.estimated_cost_usd for candidate in eligible) or 1
-        max_latency = max(candidate.estimated_latency_ms for candidate in eligible) or 1
+        known_costs = [
+            candidate.estimated_cost_usd
+            for candidate in eligible
+            if candidate.estimated_cost_usd is not None
+        ]
+        known_latencies = [
+            candidate.estimated_latency_ms
+            for candidate in eligible
+            if candidate.estimated_latency_ms is not None
+        ]
+        max_cost = max(known_costs) if known_costs else 1
+        max_latency = max(known_latencies) if known_latencies else 1
+        preferred_model = getattr(request, "model", None)
         ranked = sorted(
             eligible,
             key=lambda candidate: (
-                policy.cost_weight * candidate.estimated_cost_usd / max_cost
-                + policy.quality_weight * (1 - candidate.expected_quality_score)
-                + policy.latency_weight * candidate.estimated_latency_ms / max_latency,
+                0 if preferred_model and candidate.model_id == preferred_model else 1,
+                policy.cost_weight * (candidate.estimated_cost_usd or max_cost * 2) / max_cost
+                + policy.quality_weight * (1 - (candidate.expected_quality_score or 0))
+                + policy.latency_weight
+                * (candidate.estimated_latency_ms or max_latency * 2)
+                / max_latency,
                 candidate.model_id,
             ),
         )

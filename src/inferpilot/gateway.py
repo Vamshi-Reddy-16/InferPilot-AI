@@ -1,0 +1,170 @@
+"""Routing plus bounded fallback execution."""
+
+import asyncio
+import random
+import time
+import uuid
+
+from inferpilot.config import Settings
+from inferpilot.models import ChatCompletionRequest, InferenceResult, RouteResponse
+from inferpilot.providers.base import InferenceProvider
+from inferpilot.providers.errors import ProviderError
+from inferpilot.registry import ModelRegistry
+from inferpilot.routing import RoutingEngine
+from inferpilot.telemetry import TelemetryStore
+
+
+class InferenceGateway:
+    def __init__(
+        self,
+        providers: list[InferenceProvider],
+        registry: ModelRegistry,
+        telemetry: TelemetryStore,
+        settings: Settings,
+    ) -> None:
+        self.providers = {provider.name: provider for provider in providers}
+        self.registry = registry
+        self.telemetry = telemetry
+        self.settings = settings
+
+    def route(self, request: ChatCompletionRequest) -> RouteResponse:
+        return RoutingEngine(self.registry.models()).route(request)
+
+    async def complete(
+        self, request: ChatCompletionRequest
+    ) -> tuple[str, InferenceResult, RouteResponse]:
+        request_id = str(uuid.uuid4())
+        route = self.route(request)
+        if not route.candidates or not route.selected_model:
+            await self.telemetry.record_request(
+                {
+                    "request_id": request_id,
+                    "success": False,
+                    "error_classification": "no_eligible_model",
+                }
+            )
+            raise ProviderError("No model satisfies the supplied constraints", "no_eligible_model")
+        started = time.perf_counter()
+        deadline = started + self.settings.request_timeout_seconds
+        budget = self.settings.default_budget_usd
+        spent = 0.0
+        errors: list[str] = []
+        for index, candidate in enumerate(route.candidates):
+            if not candidate.eligible:
+                continue
+            provider = self.providers.get(candidate.provider)
+            if provider is None:
+                continue
+            if budget is not None and (
+                candidate.estimated_cost_usd is None
+                or spent + candidate.estimated_cost_usd > budget
+            ):
+                errors.append("spending budget exceeded")
+                continue
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                errors.append("request deadline exceeded")
+                break
+            attempt_started = time.perf_counter()
+            for retry in range(self.settings.max_retries + 1):
+                try:
+                    result = await provider.complete(
+                        candidate.model_id,
+                        request.messages,
+                        request.constraints.max_output_tokens,
+                        remaining,
+                        request_id,
+                    )
+                    capability = next(
+                        (
+                            item
+                            for item in self.registry.models()
+                            if item.model_id == candidate.model_id
+                        ),
+                        None,
+                    )
+                    if (
+                        capability
+                        and result.usage.input_tokens is not None
+                        and result.usage.output_tokens is not None
+                        and capability.input_cost_per_million is not None
+                        and capability.output_cost_per_million is not None
+                    ):
+                        result.estimated_cost_usd = (
+                            result.usage.input_tokens * capability.input_cost_per_million
+                            + result.usage.output_tokens * capability.output_cost_per_million
+                        ) / 1_000_000
+                    if budget is not None and (
+                        result.estimated_cost_usd is None
+                        or spent + result.estimated_cost_usd > budget
+                    ):
+                        errors.append("spending budget exceeded")
+                        break
+                    if result.estimated_cost_usd is not None:
+                        spent += result.estimated_cost_usd
+                    await self.telemetry.record_attempt(
+                        {
+                            "request_id": request_id,
+                            "provider": candidate.provider,
+                            "model": candidate.model_id,
+                            "attempt_number": index + retry + 1,
+                            "success": True,
+                            "input_tokens": result.usage.input_tokens,
+                            "output_tokens": result.usage.output_tokens,
+                            "estimated_input_tokens": route.input_tokens,
+                            "estimated_output_tokens": route.estimated_output_tokens,
+                            "time_to_first_token_ms": result.time_to_first_token_ms,
+                            "total_latency_ms": result.total_latency_ms,
+                            "estimated_cost_usd": result.estimated_cost_usd,
+                            "fallback_reason": errors[-1] if errors else None,
+                        }
+                    )
+                    await self.telemetry.record_request(
+                        {
+                            "request_id": request_id,
+                            "selected_model": candidate.model_id,
+                            "selected_provider": candidate.provider,
+                            "success": True,
+                            "total_latency_ms": (time.perf_counter() - started) * 1000,
+                            "estimated_cost_usd": result.estimated_cost_usd,
+                        }
+                    )
+                    return request_id, result, route
+                except ProviderError as exc:
+                    errors.append(exc.classification)
+                    await self.telemetry.record_attempt(
+                        {
+                            "request_id": request_id,
+                            "provider": candidate.provider,
+                            "model": candidate.model_id,
+                            "attempt_number": index + retry + 1,
+                            "success": False,
+                            "estimated_input_tokens": route.input_tokens,
+                            "estimated_output_tokens": route.estimated_output_tokens,
+                            "total_latency_ms": (time.perf_counter() - attempt_started) * 1000,
+                            "error_classification": exc.classification,
+                            "fallback_reason": "retry"
+                            if exc.transient and retry < self.settings.max_retries
+                            else "fallback",
+                        }
+                    )
+                    if not exc.transient or retry >= self.settings.max_retries:
+                        break
+                    delay = min(
+                        self.settings.retry_base_delay_seconds * (2**retry),
+                        max(0, deadline - time.perf_counter()),
+                    )
+                    await asyncio.sleep(random.uniform(0, delay))
+            if time.perf_counter() >= deadline:
+                break
+        await self.telemetry.record_request(
+            {
+                "request_id": request_id,
+                "success": False,
+                "total_latency_ms": (time.perf_counter() - started) * 1000,
+                "error_classification": errors[-1] if errors else "provider_unavailable",
+            }
+        )
+        raise ProviderError(
+            "All eligible providers failed: " + ", ".join(errors), "fallback_exhausted"
+        )

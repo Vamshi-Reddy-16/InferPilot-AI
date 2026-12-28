@@ -1,6 +1,14 @@
 """Deterministic offline providers; outputs are not model-performance measurements."""
 
-from inferpilot.models import ChatCompletionResponse, ChatMessage, ModelCapability
+import time
+
+from inferpilot.models import (
+    ChatCompletionResponse,
+    ChatMessage,
+    InferenceResult,
+    ModelCapability,
+    TokenUsage,
+)
 from inferpilot.providers.base import InferenceProvider
 
 
@@ -16,15 +24,21 @@ class MockProvider(InferenceProvider):
     def capabilities(self) -> list[ModelCapability]:
         return list(self._model_specs)
 
-    def complete(
-        self, model: str, messages: list[ChatMessage], max_output_tokens: int
-    ) -> ChatCompletionResponse:
+    async def complete(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        max_output_tokens: int,
+        timeout_seconds: float,
+        request_id: str,
+    ) -> InferenceResult:
+        started = time.perf_counter()
         user_text = next(
             (message.content for message in reversed(messages) if message.role == "user"), ""
         )
         content = f"[mock:{self._name}/{model}] Received {len(user_text)} characters."
         input_tokens = sum(len(message.content.split()) for message in messages)
-        return ChatCompletionResponse(
+        response = ChatCompletionResponse(
             id="mock-completion",
             model=model,
             provider=self._name,
@@ -40,6 +54,17 @@ class MockProvider(InferenceProvider):
                 "completion_tokens": min(len(content.split()), max_output_tokens),
                 "total_tokens": input_tokens + len(content.split()),
             },
+        )
+        output_tokens = min(len(content.split()), max_output_tokens)
+        return InferenceResult(
+            response=response,
+            usage=TokenUsage(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                total_tokens=input_tokens + output_tokens,
+                source="provider",
+            ),
+            total_latency_ms=(time.perf_counter() - started) * 1000,
         )
 
 
