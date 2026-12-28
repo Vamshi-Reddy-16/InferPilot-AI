@@ -4,6 +4,7 @@ import asyncio
 import random
 import time
 import uuid
+from collections.abc import AsyncIterator
 
 from inferpilot.config import Settings
 from inferpilot.models import ChatCompletionRequest, InferenceResult, RouteResponse
@@ -167,4 +168,59 @@ class InferenceGateway:
         )
         raise ProviderError(
             "All eligible providers failed: " + ", ".join(errors), "fallback_exhausted"
+        )
+
+    async def stream(self, request: ChatCompletionRequest) -> AsyncIterator[tuple[str, bool]]:
+        """Yield provider chunks; fallback is forbidden after the first chunk."""
+        request_id = str(uuid.uuid4())
+        route = self.route(request)
+        if not route.selected_model or not route.selected_provider:
+            raise ProviderError("No model satisfies the supplied constraints", "no_eligible_model")
+        provider = self.providers.get(route.selected_provider)
+        if provider is None:
+            raise ProviderError("Selected provider is unavailable", "provider_unavailable")
+        started = time.perf_counter()
+        first = True
+        try:
+            async for chunk in provider.stream(
+                route.selected_model,
+                request.messages,
+                request.constraints.max_output_tokens,
+                self.settings.request_timeout_seconds,
+                request_id,
+            ):
+                yield chunk, first
+                first = False
+        except asyncio.CancelledError:
+            await self.telemetry.record_request(
+                {
+                    "request_id": request_id,
+                    "selected_model": route.selected_model,
+                    "selected_provider": route.selected_provider,
+                    "success": False,
+                    "total_latency_ms": (time.perf_counter() - started) * 1000,
+                    "error_classification": "client_cancelled",
+                }
+            )
+            raise
+        except ProviderError as exc:
+            await self.telemetry.record_request(
+                {
+                    "request_id": request_id,
+                    "selected_model": route.selected_model,
+                    "selected_provider": route.selected_provider,
+                    "success": False,
+                    "total_latency_ms": (time.perf_counter() - started) * 1000,
+                    "error_classification": exc.classification,
+                }
+            )
+            raise
+        await self.telemetry.record_request(
+            {
+                "request_id": request_id,
+                "selected_model": route.selected_model,
+                "selected_provider": route.selected_provider,
+                "success": True,
+                "total_latency_ms": (time.perf_counter() - started) * 1000,
+            }
         )

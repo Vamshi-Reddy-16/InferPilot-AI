@@ -1,6 +1,7 @@
 """Provider interfaces."""
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 
 from inferpilot.models import (
     ChatMessage,
@@ -8,6 +9,7 @@ from inferpilot.models import (
     ModelCapability,
     ProviderStatus,
 )
+from inferpilot.providers.errors import ProviderError
 
 
 class InferenceProvider(ABC):
@@ -35,6 +37,18 @@ class InferenceProvider(ABC):
 
     async def discover(self) -> list[ModelCapability]:
         return self.capabilities()
+
+    async def stream(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        max_output_tokens: int,
+        timeout_seconds: float,
+        request_id: str,
+    ) -> AsyncIterator[str]:
+        if False:
+            yield ""
+        raise ProviderError("streaming is not supported by this provider", "stream_unsupported")
 
     async def status(self) -> ProviderStatus:
         if not self.configured():

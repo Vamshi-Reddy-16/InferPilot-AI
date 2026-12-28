@@ -1,6 +1,8 @@
 """Deterministic offline providers; outputs are not model-performance measurements."""
 
 import time
+from collections.abc import AsyncIterator
+from typing import Any, cast
 
 from inferpilot.models import (
     ChatCompletionResponse,
@@ -66,6 +68,21 @@ class MockProvider(InferenceProvider):
             ),
             total_latency_ms=(time.perf_counter() - started) * 1000,
         )
+
+    async def stream(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        max_output_tokens: int,
+        timeout_seconds: float,
+        request_id: str,
+    ) -> AsyncIterator[str]:
+        result = await self.complete(
+            model, messages, max_output_tokens, timeout_seconds, request_id
+        )
+        choice = cast(dict[str, Any], result.response.choices[0])
+        message = cast(dict[str, Any], choice["message"])
+        yield str(message["content"])
 
 
 def default_providers() -> list[InferenceProvider]:

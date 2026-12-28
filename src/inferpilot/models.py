@@ -88,6 +88,7 @@ class RouteResponse(BaseModel):
 
 class ChatCompletionRequest(RouteRequest):
     model: Optional[str] = None
+    stream: bool = False
 
     @field_validator("model")
     @classmethod

@@ -19,3 +19,4 @@ jobs:
       - run: mypy src
       - run: pytest -q
       - run: python -m inferpilot.evaluation.harness
+      - run: python -m inferpilot.datasets.cli manifest --output /tmp/inferpilot-dataset-manifest.json

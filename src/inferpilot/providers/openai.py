@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from collections.abc import AsyncIterator
 from datetime import date
 from typing import Any, Optional
 
@@ -119,3 +120,33 @@ class OpenAIProvider(InferenceProvider):
             usage=token_usage,
             total_latency_ms=(time.perf_counter() - started) * 1000,
         )
+
+    async def stream(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        max_output_tokens: int,
+        timeout_seconds: float,
+        request_id: str,
+    ) -> AsyncIterator[str]:
+        if not self._client:
+            raise ProviderError("OpenAI is not configured", "unconfigured")
+        try:
+            response = await asyncio.wait_for(
+                self._client.chat.completions.create(
+                    model=model,
+                    messages=[message.model_dump() for message in messages],
+                    max_tokens=max_output_tokens,
+                    stream=True,
+                ),
+                timeout=timeout_seconds,
+            )
+            async for chunk in response:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
+        except asyncio.CancelledError:
+            raise
+        except TimeoutError as exc:
+            raise ProviderError("provider request timed out", "timeout", True) from exc
+        except Exception as exc:
+            raise normalize_error(exc) from exc

@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from collections.abc import AsyncIterator
 from typing import Any, Optional
 
 from inferpilot.models import (
@@ -110,3 +111,36 @@ class GeminiProvider(InferenceProvider):
             usage=token_usage,
             total_latency_ms=(time.perf_counter() - started) * 1000,
         )
+
+    async def stream(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        max_output_tokens: int,
+        timeout_seconds: float,
+        request_id: str,
+    ) -> AsyncIterator[str]:
+        if not self._client:
+            raise ProviderError("Gemini is not configured", "unconfigured")
+        from google.genai import types
+
+        prompt = "\n".join(f"{message.role}: {message.content}" for message in messages)
+        try:
+            stream = await asyncio.wait_for(
+                self._client.aio.models.generate_content_stream(
+                    model=model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(max_output_tokens=max_output_tokens),
+                ),
+                timeout=timeout_seconds,
+            )
+            async for chunk in stream:
+                text = getattr(chunk, "text", "") or ""
+                if text:
+                    yield text
+        except asyncio.CancelledError:
+            raise
+        except TimeoutError as exc:
+            raise ProviderError("provider request timed out", "timeout", True) from exc
+        except Exception as exc:
+            raise normalize_error(exc) from exc

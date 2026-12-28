@@ -1,8 +1,11 @@
 """FastAPI application and HTTP error handling."""
 
+import json
+from collections.abc import AsyncIterator
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 
 from inferpilot import __version__
 from inferpilot.config import Settings, get_settings
@@ -74,6 +77,23 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
 
     @app.post("/v1/chat/completions", response_model=ChatCompletionResponse, tags=["chat"])
     async def chat(request: ChatCompletionRequest) -> ChatCompletionResponse:
+        if request.stream:
+
+            async def events() -> AsyncIterator[str]:
+                try:
+                    async for chunk, _ in gateway.stream(request):
+                        payload_event: dict[str, object] = {
+                            "choices": [{"delta": {"content": chunk}}]
+                        }
+                        yield f"data: {json.dumps(payload_event)}\n\n"
+                    yield "data: [DONE]\n\n"
+                except ProviderError as exc:
+                    payload_error: dict[str, object] = {
+                        "error": {"code": exc.classification, "message": str(exc)}
+                    }
+                    yield f"data: {json.dumps(payload_error)}\n\n"
+
+            return StreamingResponse(events(), media_type="text/event-stream")  # type: ignore[return-value]
         try:
             _, result, _ = await gateway.complete(request)
             return result.response

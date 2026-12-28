@@ -49,7 +49,7 @@ Phase 2 endpoints include:
 - `GET /v1/metrics/summary` — aggregate SQLite measurements.
 - `GET /v1/requests/{request_id}` — sanitized execution attempts and fallback trace.
 
-Intentional OpenAI compatibility deviation: routing controls (`policy`, `constraints`) are accepted, responses always include the provider and `mock_response` marker, and streaming is not implemented yet. Raw prompts and responses are not stored by default.
+Intentional OpenAI compatibility deviation: routing controls (`policy`, `constraints`) are accepted, responses always include the provider and `mock_response` marker, and streaming is available through SSE but does not support fallback after partial output. Raw prompts and responses are not stored by default.
 
 Pricing metadata is never inferred. Supply it explicitly with `INFERPILOT_PRICING_JSON`, for example:
 
@@ -67,10 +67,10 @@ conda run -n inferpilot python -m pytest -q
 python -m inferpilot.evaluation.harness --json
 ```
 
-The evaluation command uses synthetic fixtures and analytical model capability metadata. Its latency is routing-harness execution latency, not provider inference latency. No production benchmark, quality claim, credentials, or external service integration is included in Phase 1.
+The existing evaluation command uses synthetic fixtures and analytical model capability metadata. Its latency is routing-harness execution latency, not provider inference latency. Phase 3's dataset and batch commands are reproducible but require the optional evaluation dependencies and explicit live-provider configuration for real model measurements.
 
 ## Limitations and roadmap
 
-Token estimation is a transparent character-based heuristic, not a tokenizer. Quality, latency, context, and pricing are unavailable until supplied by discovery/configuration; no values are fabricated. Provider time-to-first-token is unavailable for non-streaming calls. The mock provider is not a proxy for an actual LLM. There is no auth, streaming, distributed telemetry, or frontend. SQLite is intentionally local and single-process oriented.
+Token estimation is a transparent character-based heuristic, not a tokenizer. Quality, latency, context, and pricing are unavailable until supplied by discovery/configuration; no values are fabricated. Provider time-to-first-token is unavailable for non-streaming calls. The mock provider is not a proxy for an actual LLM. There is no auth, distributed telemetry, or frontend. SQLite is intentionally local and single-process oriented.
 
-Phase 3 can add streaming, authentication/rate-limit controls, tokenizer-aware accounting, calibration data, richer evaluation datasets, and operational deployment controls once those choices and data sources are defined.
+Phase 3 adds pinned dataset acquisition, objective evaluators, resumable batch inference, streaming SSE, and benchmark aggregation. See [dataset cards](docs/datasets.md), the [benchmark protocol](docs/benchmark_protocol.md), and [progress tracker](PROGRESS.md). A learned router remains explicitly out of scope.

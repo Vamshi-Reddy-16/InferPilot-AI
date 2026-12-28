@@ -1,6 +1,9 @@
 """Async Ollama HTTP API adapter."""
 
+import asyncio
+import json
 import time
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -103,3 +106,35 @@ class OllamaProvider(InferenceProvider):
         return InferenceResult(
             response=output, usage=usage, total_latency_ms=(time.perf_counter() - started) * 1000
         )
+
+    async def stream(
+        self,
+        model: str,
+        messages: list[ChatMessage],
+        max_output_tokens: int,
+        timeout_seconds: float,
+        request_id: str,
+    ) -> AsyncIterator[str]:
+        payload = {
+            "model": model,
+            "messages": [message.model_dump() for message in messages],
+            "stream": True,
+            "options": {"num_predict": max_output_tokens},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                async with client.stream(
+                    "POST", f"{self._base_url}/api/chat", json=payload
+                ) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if line:
+                            content = (json.loads(line).get("message") or {}).get("content", "")
+                            if content:
+                                yield content
+        except asyncio.CancelledError:
+            raise
+        except httpx.TimeoutException as exc:
+            raise ProviderError("provider request timed out", "timeout", True) from exc
+        except Exception as exc:
+            raise normalize_error(exc) from exc

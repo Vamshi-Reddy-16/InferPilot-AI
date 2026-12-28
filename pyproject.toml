@@ -28,9 +28,15 @@ dev = [
   "pytest-asyncio>=0.24,<1.0",
   "ruff>=0.6,<1.0",
 ]
+evaluation = [
+  "datasets>=3.0,<5.0",
+  "pyarrow>=15,<22",
+  "tiktoken>=0.7,<1.0",
+]
 
 [project.scripts]
 inferpilot-evaluate = "inferpilot.evaluation.harness:main"
+inferpilot-datasets = "inferpilot.datasets.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -58,3 +64,7 @@ plugins = ["pydantic.mypy"]
 init_forbid_extra = true
 init_typed = true
 warn_required_dynamic_aliases = true
+
+[[tool.mypy.overrides]]
+module = ["datasets", "pyarrow", "pyarrow.parquet"]
+ignore_missing_imports = true
