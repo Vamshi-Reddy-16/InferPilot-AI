@@ -47,7 +47,9 @@ def instruction_following_score(prediction: str, reference: str) -> float:
     )
     word_count = len(prediction.split())
     for item in items:
-        if "forbidden_words" in item:
+        if not item:
+            checks.append(True)
+        elif "forbidden_words" in item:
             checks.append(
                 not any(str(word).lower() in prediction.lower() for word in item["forbidden_words"])
             )
@@ -72,6 +74,30 @@ def instruction_following_score(prediction: str, reference: str) -> float:
         elif "num_bullets" in item:
             bullets = re.findall(r"(?m)^\s*(?:[-*+] |\d+[.)] )", prediction)
             checks.append(len(bullets) == int(item["num_bullets"]))
+        elif "num_sections" in item:
+            splitter = str(item.get("section_spliter", "SECTION"))
+            checks.append(
+                len([part for part in prediction.split(splitter) if part.strip()])
+                == int(item["num_sections"])
+            )
+        elif "capital_frequency" in item:
+            count = sum(character.isupper() for character in prediction)
+            checks.append(
+                _relation_check(count, int(item["capital_frequency"]), item.get("capital_relation"))
+            )
+        elif "let_frequency" in item:
+            letter = str(item.get("letter", ""))
+            count = prediction.lower().count(letter.lower()) if letter else 0
+            checks.append(
+                _relation_check(count, int(item["let_frequency"]), item.get("let_relation"))
+            )
+        elif "frequency" in item and "keyword" in item:
+            count = prediction.lower().count(str(item["keyword"]).lower())
+            checks.append(_relation_check(count, int(item["frequency"]), item.get("relation")))
+        elif "postscript_marker" in item:
+            checks.append(str(item["postscript_marker"]).lower() in prediction.lower())
+        elif "language" in item:
+            checks.append(_language_heuristic(prediction, str(item["language"])))
         elif "first_word" in item:
             checks.append(
                 prediction.strip().split(maxsplit=1)[0].lower() == str(item["first_word"]).lower()
@@ -91,6 +117,19 @@ def _relation_check(actual: int, expected: int, relation: str | None) -> bool:
     if relation in {"greater than", "at least"}:
         return actual >= expected if relation == "at least" else actual > expected
     return actual == expected
+
+
+def _language_heuristic(prediction: str, language: str) -> bool:
+    """Conservative script/marker check for IFEval's common language constraints."""
+    if language == "ko":
+        return bool(re.search(r"[가-힣]", prediction))
+    if language == "ur":
+        return bool(re.search(r"[\u0600-\u06ff]", prediction))
+    if language == "de":
+        markers = {" der ", " die ", " das ", " und ", " ist ", " für "}
+        lowered = f" {prediction.lower()} "
+        return any(marker in lowered for marker in markers)
+    raise ValueError(f"unsupported language constraint: {language}")
 
 
 def _sandbox_worker(code: str, test_code: str, entry_point: str, result: Queue[bool]) -> None:

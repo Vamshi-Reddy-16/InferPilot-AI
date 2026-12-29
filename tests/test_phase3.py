@@ -57,6 +57,19 @@ def test_instruction_evaluator_handles_ifeval_constraint_lists() -> None:
     assert instruction_following_score("banana is public", reference) == 1
 
 
+def test_instruction_evaluator_handles_common_ifeval_constraints() -> None:
+    reference = (
+        '[{}, {"postscript_marker": "P.S."}, '
+        '{"frequency": 2, "keyword": "sneaker", "relation": "at least"}, '
+        '{"num_sections": 2, "section_spliter": "SECTION"}, '
+        '{"let_frequency": 2, "let_relation": "at least", "letter": "a"}]'
+    )
+    assert (
+        instruction_following_score("alpha sneaker sneaker P.S. banana SECTION beta", reference)
+        == 1
+    )
+
+
 def test_objective_evaluators_and_safe_code() -> None:
     assert exact_match(" Answer 42 ", "answer 42") == 1
     assert math_answer_match("The answer is #### 42", "42") == 1
