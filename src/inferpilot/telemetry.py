@@ -137,6 +137,26 @@ class TelemetryStore:
     async def summary(self) -> dict[str, Any]:
         return await asyncio.to_thread(self._summary)
 
+    async def recent_requests(
+        self, limit: int = 50, offset: int = 0, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._recent_requests, limit, offset, tenant_id)
+
+    def _recent_requests(
+        self, limit: int, offset: int, tenant_id: str | None
+    ) -> list[dict[str, Any]]:
+        bounded_limit = min(max(limit, 1), 200)
+        bounded_offset = max(offset, 0)
+        with self._connect() as db:
+            query = "SELECT * FROM requests"
+            params: tuple[object, ...] = ()
+            if tenant_id is not None:
+                query += " WHERE tenant_id = ?"
+                params = (tenant_id,)
+            query += " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+            params += (bounded_limit, bounded_offset)
+            return [dict(row) for row in db.execute(query, params).fetchall()]
+
     def _summary(self) -> dict[str, Any]:
         with self._connect() as db:
             row = db.execute(
@@ -287,6 +307,32 @@ class PostgresTelemetryStore:
                     ],
                     "sanitized": True,
                 }
+
+    async def recent_requests(
+        self, limit: int = 50, offset: int = 0, tenant_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._recent_requests, limit, offset, tenant_id)
+
+    def _recent_requests(
+        self, limit: int, offset: int, tenant_id: str | None
+    ) -> list[dict[str, Any]]:
+        bounded_limit = min(max(limit, 1), 200)
+        bounded_offset = max(offset, 0)
+        with self._pool.connection() as connection:
+            with connection.cursor() as cursor:
+                if tenant_id is None:
+                    cursor.execute(
+                        "SELECT * FROM requests ORDER BY created_at DESC LIMIT %s OFFSET %s",
+                        (bounded_limit, bounded_offset),
+                    )
+                else:
+                    cursor.execute(
+                        "SELECT * FROM requests WHERE tenant_id = %s "
+                        "ORDER BY created_at DESC LIMIT %s OFFSET %s",
+                        (tenant_id, bounded_limit, bounded_offset),
+                    )
+                columns = [item.name for item in cursor.description]
+                return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
 
     async def summary(self) -> dict[str, Any]:
         return await asyncio.to_thread(self._summary)

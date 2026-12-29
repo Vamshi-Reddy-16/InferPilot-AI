@@ -232,6 +232,19 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
             )
         return trace
 
+    @app.get("/v1/requests", tags=["telemetry"])
+    async def recent_requests(
+        limit: int = 50,
+        offset: int = 0,
+        x_api_key: str | None = Header(default=None),
+    ) -> list[dict[str, object]]:
+        principal = principal_for(x_api_key)
+        return await telemetry.recent_requests(
+            limit,
+            offset,
+            principal.tenant_id if principal.key_id != "anonymous" else None,
+        )
+
     @app.post("/v1/admin/keys", tags=["admin"])
     async def create_api_key(
         body: object,

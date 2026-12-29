@@ -23,6 +23,17 @@ def test_route_and_mock_chat() -> None:
     assert chat.json()["mock_response"] is True
 
 
+def test_request_explorer_returns_sanitized_rows() -> None:
+    payload = {"messages": [{"role": "user", "content": "Explorer smoke test"}]}
+    assert client.post("/v1/chat/completions", json=payload).status_code == 200
+    response = client.get("/v1/requests?limit=10&offset=0")
+    assert response.status_code == 200
+    rows = response.json()
+    assert rows
+    assert "request_id" in rows[0]
+    assert "content" not in rows[0]
+
+
 def test_validation_error() -> None:
     response = client.post("/v1/route", json={"messages": []})
     assert response.status_code == 422

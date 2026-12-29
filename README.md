@@ -15,6 +15,7 @@ src/inferpilot/
   gateway.py             deadlines, budgets, retries, and fallback execution
   telemetry.py           sanitized SQLite request/attempt measurements
   providers/             async SDK/HTTP adapters and offline mock provider
+frontend/                 InferPilot Studio React/TypeScript control plane
   evaluation/harness.py  synthetic fixture evaluation
 tests/                   routing, API, and evaluation tests
 ```
@@ -47,6 +48,7 @@ Phase 2 endpoints include:
 - `GET /v1/providers` — configured, unavailable, healthy, or unconfigured status.
 - `GET /v1/models` — registered capability and pricing metadata.
 - `GET /v1/metrics/summary` — aggregate SQLite measurements.
+- `GET /v1/requests?limit=50&offset=0` — tenant-scoped sanitized request history.
 - `GET /v1/requests/{request_id}` — sanitized execution attempts and fallback trace.
 
 Intentional OpenAI compatibility deviation: routing controls (`policy`, `constraints`) are accepted, responses always include the provider and `mock_response` marker, and streaming is available through SSE but does not support fallback after partial output. Raw prompts and responses are not stored by default.
@@ -97,6 +99,28 @@ Phase 5 adaptive routing can be enabled with `INFERPILOT_ROUTING_MODE=adaptive`.
 Phase 6 caching and context optimization are disabled by default. Enable exact caching with `INFERPILOT_ENABLE_EXACT_CACHE=true`; configure `INFERPILOT_CACHE_TTL_SECONDS`, `INFERPILOT_CACHE_CAPACITY`, and `INFERPILOT_CACHE_BACKEND=memory|redis`. Cache fingerprints isolate prompt, model/provider, generation settings, and `cache_scope`; `/v1/cache/stats` exposes hit/miss/eviction metrics, while `DELETE /v1/cache` requires `X-Cache-Admin-Token`. Semantic caching additionally requires `pip install '.[cache]'`, a sentence-transformer model, an explicit threshold, matching task/model/scope, and a quality floor. It never reuses an entry when those isolation checks fail.
 
 Set `INFERPILOT_ENABLE_CONTEXT_OPTIMIZATION=true` to enable explicit duplicate-history removal and optional opt-in compression. System messages are preserved and every response includes `context_optimization` metadata with original, final, and removed token estimates. No real cache performance claim is made until cold/warm measurements are collected against live providers.
+
+## InferPilot Studio
+
+The `frontend/` workspace is a responsive React + TypeScript + Vite control plane. Start the API and Studio in separate terminals:
+
+```bash
+conda run -n inferpilot uvicorn inferpilot.main:app --reload
+cd frontend && npm ci && npm run dev
+```
+
+Open `http://127.0.0.1:5173`. The Studio provides Overview, Inference Playground (SSE), Routing Intelligence, Model Registry, Benchmark & ML Lab, Cache Intelligence, Request Explorer, and Settings views. It uses the existing API endpoints and labels unavailable benchmark/ML fields as unavailable; it does not bundle provider credentials or persist admin tokens in browser storage. Vite proxies `/health`, `/v1`, and `/metrics` to the local API. The Request Explorer endpoint is tenant-scoped and returns sanitized telemetry only.
+
+Frontend verification:
+
+```bash
+cd frontend
+npm test
+npm run build
+npm run e2e
+```
+
+The browser smoke test verifies navigation and shell accessibility. Full live-provider measurements, semantic-cache measurements, PostgreSQL/Redis deployment verification, and ML training remain separate backend limitations documented in `PROGRESS.md`.
 
 For multi-window benchmark collection, pass prior successful `records.jsonl` files with repeated `--exclude-records` options. The runner excludes their successful sample IDs before deterministic selection, while failed attempts remain eligible for retry. Phase 4 complexity labels use a documented weak-label protocol based on dataset difficulty metadata, token length, and task-specific structural features; these labels are explicitly proxies, not human ground truth.
 
