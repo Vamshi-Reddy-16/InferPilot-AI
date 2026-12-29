@@ -21,6 +21,5 @@ frontend/dist/
 frontend/test-results/
 frontend/*.tsbuildinfo
 frontend/src/**/*.js
-frontend/src/**/*.d.ts
 frontend/*.js
 frontend/*.d.ts
