@@ -4,11 +4,12 @@ import json
 from collections.abc import AsyncIterator
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
 from inferpilot import __version__
 from inferpilot.adaptive import AdaptiveObjective, AdaptiveRoutingEngine
+from inferpilot.cache import CacheManager, RedisCacheBackend, SentenceTransformerEmbedder
 from inferpilot.config import Settings, get_settings
 from inferpilot.gateway import InferenceGateway
 from inferpilot.learned import LearnedEstimator
@@ -53,7 +54,27 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
     active_providers = providers or configured_providers(settings)
     registry = ModelRegistry(active_providers, settings.pricing_json)
     telemetry = TelemetryStore(settings.telemetry_db_path)
-    gateway = InferenceGateway(active_providers, registry, telemetry, settings)
+    embedder = None
+    if settings.enable_semantic_cache:
+        try:
+            embedder = SentenceTransformerEmbedder(settings.semantic_cache_model)
+        except RuntimeError:
+            embedder = None
+    backend = (
+        RedisCacheBackend.from_url(settings.cache_redis_url)
+        if settings.cache_backend == "redis" and settings.cache_redis_url
+        else None
+    )
+    cache = CacheManager(
+        ttl_seconds=settings.cache_ttl_seconds,
+        capacity=settings.cache_capacity,
+        semantic_enabled=settings.enable_semantic_cache and embedder is not None,
+        similarity_threshold=settings.semantic_cache_threshold,
+        semantic_quality_floor=settings.semantic_cache_quality_floor,
+        embedder=embedder,
+        backend=backend,
+    )
+    gateway = InferenceGateway(active_providers, registry, telemetry, settings, cache)
     learned_estimator = (
         LearnedEstimator.load(settings.learned_artifact_path)
         if settings.enable_learned_routing
@@ -127,6 +148,19 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
     @app.get("/v1/metrics/summary", tags=["telemetry"])
     async def metrics_summary() -> dict[str, object]:
         return await telemetry.summary()
+
+    @app.get("/v1/cache/stats", tags=["cache"])
+    async def cache_stats() -> dict[str, int | float]:
+        return cache.snapshot()
+
+    @app.delete("/v1/cache", tags=["cache"])
+    async def invalidate_cache(
+        x_cache_admin_token: str | None = Header(default=None),
+    ) -> dict[str, int | float]:
+        if not settings.cache_admin_token or x_cache_admin_token != settings.cache_admin_token:
+            raise HTTPException(status_code=403, detail="cache invalidation is not authorized")
+        cache.invalidate()
+        return cache.snapshot()
 
     @app.get("/v1/requests/{request_id}", tags=["telemetry"])
     async def request_trace(request_id: str) -> dict[str, object]:

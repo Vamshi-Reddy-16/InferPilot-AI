@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from inferpilot.cache import CacheManager
 from inferpilot.config import Settings
 from inferpilot.gateway import InferenceGateway
 from inferpilot.models import (
@@ -28,6 +29,7 @@ class FakeProvider(InferenceProvider):
         self._name = name
         self._model = model
         self.failures = failures
+        self.calls = 0
 
     @property
     def name(self) -> str:
@@ -54,6 +56,7 @@ class FakeProvider(InferenceProvider):
         timeout_seconds: float,
         request_id: str,
     ) -> InferenceResult:
+        self.calls += 1
         if self.failures:
             self.failures -= 1
             raise ProviderError("temporary failure", "server", transient=True)
@@ -161,3 +164,27 @@ async def test_concurrent_requests_and_summary() -> None:
         results = await asyncio.gather(*(gateway.complete(request) for _ in range(5)))
         assert len({item[0] for item in results}) == 5
         assert (await telemetry.summary())["requests"] == 5
+
+
+@pytest.mark.asyncio
+async def test_exact_cache_avoids_duplicate_provider_call() -> None:
+    with TemporaryDirectory() as directory:
+        provider = FakeProvider("cached", "cached-model")
+        telemetry = TelemetryStore(str(Path(directory) / "events.sqlite"))
+        settings = Settings(
+            telemetry_db_path=str(Path(directory) / "events.sqlite"),
+            enable_exact_cache=True,
+        )
+        gateway = InferenceGateway(
+            [provider],
+            ModelRegistry([provider]),
+            telemetry,
+            settings,
+            CacheManager(ttl_seconds=60),
+        )
+        request = ChatCompletionRequest(messages=[ChatMessage(role="user", content="cached")])
+        first = await gateway.complete(request)
+        second = await gateway.complete(request)
+        assert provider.calls == 1
+        assert first[1].response.metadata["cache"] == {"hit": False}
+        assert second[1].response.metadata["cache"] == {"hit": True, "semantic": False}

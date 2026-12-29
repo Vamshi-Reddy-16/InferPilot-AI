@@ -36,6 +36,18 @@ class Settings(BaseSettings):
     adaptive_latency_weight: float = Field(default=0.25, ge=0)
     adaptive_uncertainty_weight: float = Field(default=0.15, ge=0)
     adaptive_confidence_threshold: float = Field(default=0.55, ge=0, le=1)
+    enable_exact_cache: bool = False
+    cache_ttl_seconds: float = Field(default=300, gt=0)
+    cache_capacity: int = Field(default=1000, gt=0)
+    cache_backend: str = Field(default="memory", pattern="^(memory|redis)$")
+    cache_redis_url: str | None = None
+    enable_semantic_cache: bool = False
+    semantic_cache_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    semantic_cache_threshold: float = Field(default=0.92, ge=0, le=1)
+    semantic_cache_quality_floor: float = Field(default=0.8, ge=0, le=1)
+    cache_admin_token: str | None = None
+    enable_context_optimization: bool = False
+    context_compression: bool = False
 
 
 @lru_cache

@@ -8,6 +8,7 @@
 | Phase 3 — Evaluation dataset and benchmarking | `191381a` + Phase 3B/3C milestone | Complete for controlled pilot; broader collection in progress |
 | Phase 4B — Real observations and ML readiness | `9cb573a` + `4d14219` | 140 actual model observations; training blocked pending labels/diversity |
 | Phase 5 — Adaptive routing | `9cb573a` | Engineering complete behind explicit adaptive mode; empirical policy comparison pending |
+| Phase 6 — Semantic caching and context optimization | `HEAD` | Exact cache and context infrastructure complete; semantic/live evaluation pending |
 
 Phase 3 establishes pinned dataset manifests, normalized records, deterministic family-aware splits, objective evaluators, isolated code execution, resumable bounded batch inference, streaming SSE, benchmark aggregation, and the Phase 3B benchmark CLI with JSON/CSV/Markdown reports and complete provenance. No learned router or benchmark claim is included.
 
@@ -20,3 +21,5 @@ Phase 4B collection now contains 140 actual model observations across 70 paired 
 Phase 4 ML infrastructure, artifact validation, and learned-routing fallback are implemented, but real training is still blocked: current observations do not carry request-complexity labels, and the raw checkpoint set includes provider failures that must be excluded or corrected before fitting. No model metrics or artifacts are fabricated.
 
 Phase 5 adaptive routing is implemented behind `INFERPILOT_ROUTING_MODE=adaptive`. It applies hard constraints and runtime health filtering, computes a Pareto frontier, scores cost/quality/latency/uncertainty objectives, records confidence escalation, and safely retains deterministic fallback behavior. Learned and deterministic policy comparisons remain pending sufficient labeled held-out data.
+
+Phase 6 now provides opt-in exact-match caching, TTL/LRU capacity controls, cache-scope/model/generation isolation, optional Redis storage, protected invalidation, cache statistics, quality-gated semantic-cache primitives, and explicit context optimization metadata. Semantic caching is disabled unless its optional dependencies and feature flag are configured. Real cold/warm latency, hit-rate, false-hit, token-reduction, and avoided-cost measurements remain outstanding.

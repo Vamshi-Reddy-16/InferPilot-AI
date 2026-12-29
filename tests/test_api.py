@@ -26,3 +26,8 @@ def test_route_and_mock_chat() -> None:
 def test_validation_error() -> None:
     response = client.post("/v1/route", json={"messages": []})
     assert response.status_code == 422
+
+
+def test_cache_stats_and_protected_invalidation() -> None:
+    assert client.get("/v1/cache/stats").status_code == 200
+    assert client.delete("/v1/cache").status_code == 403

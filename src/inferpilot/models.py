@@ -25,6 +25,7 @@ class RouteRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1)
     policy: Optional[Literal["balanced", "cost", "quality", "latency"]] = None
     constraints: RouteConstraints = Field(default_factory=RouteConstraints)
+    cache_scope: str = Field(default="default", min_length=1, max_length=256)
 
 
 class ModelCapability(BaseModel):
@@ -108,6 +109,7 @@ class ChatCompletionResponse(BaseModel):
     choices: list[dict[str, object]]
     usage: dict[str, int]
     mock_response: bool = True
+    metadata: dict[str, object] = Field(default_factory=dict)
 
 
 class InferenceResult(BaseModel):

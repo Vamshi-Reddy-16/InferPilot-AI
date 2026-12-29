@@ -7,8 +7,17 @@ import uuid
 from collections.abc import AsyncIterator
 
 from inferpilot.adaptive import AdaptiveObjective, AdaptiveRoutingEngine
+from inferpilot.cache import CacheManager
 from inferpilot.config import Settings
-from inferpilot.models import ChatCompletionRequest, InferenceResult, RouteResponse
+from inferpilot.context import ContextOptimization, optimize_context
+from inferpilot.models import (
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    InferenceResult,
+    RouteResponse,
+    RoutingTrace,
+    TokenUsage,
+)
 from inferpilot.providers.base import InferenceProvider
 from inferpilot.providers.errors import ProviderError
 from inferpilot.registry import ModelRegistry
@@ -23,11 +32,13 @@ class InferenceGateway:
         registry: ModelRegistry,
         telemetry: TelemetryStore,
         settings: Settings,
+        cache: CacheManager | None = None,
     ) -> None:
         self.providers = {provider.name: provider for provider in providers}
         self.registry = registry
         self.telemetry = telemetry
         self.settings = settings
+        self.cache = cache
 
     def route(self, request: ChatCompletionRequest) -> RouteResponse:
         if self.settings.routing_mode == "adaptive":
@@ -53,7 +64,24 @@ class InferenceGateway:
         self, request: ChatCompletionRequest
     ) -> tuple[str, InferenceResult, RouteResponse]:
         request_id = str(uuid.uuid4())
-        route = self.route(request)
+        context = (
+            optimize_context(
+                request.messages,
+                self.settings.max_request_tokens,
+                compress=self.settings.context_compression,
+            )
+            if self.settings.enable_context_optimization
+            else ContextOptimization(
+                request.messages,
+                sum(max(1, (len(message.content) + 3) // 4) for message in request.messages),
+                sum(max(1, (len(message.content) + 3) // 4) for message in request.messages),
+                0,
+                0,
+                False,
+            )
+        )
+        effective_request = request.model_copy(update={"messages": context.messages})
+        route = self.route(effective_request)
         if not route.candidates or not route.selected_model:
             await self.telemetry.record_request(
                 {
@@ -63,6 +91,66 @@ class InferenceGateway:
                 }
             )
             raise ProviderError("No model satisfies the supplied constraints", "no_eligible_model")
+        prompt = "\n".join(message.content for message in effective_request.messages)
+        generation = {
+            "max_output_tokens": effective_request.constraints.max_output_tokens,
+            "policy": effective_request.policy,
+        }
+        cache_key = CacheManager.fingerprint(
+            prompt,
+            route.selected_model,
+            route.selected_provider or "",
+            generation,
+            effective_request.cache_scope,
+        )
+        if self.cache and self.settings.enable_exact_cache:
+            cached = self.cache.get_exact(cache_key)
+            semantic_hit = False
+            if cached is None and self.settings.enable_semantic_cache:
+                cached = self.cache.get_semantic(
+                    prompt,
+                    route.selected_model,
+                    route.selected_provider or "",
+                    generation,
+                    effective_request.cache_scope,
+                    None,
+                )
+                semantic_hit = cached is not None
+            if cached is not None:
+                cached_response = ChatCompletionResponse.model_validate(cached.response)
+                cached_route = RouteResponse.model_validate(cached.route)
+                cached_response = cached_response.model_copy(
+                    update={
+                        "metadata": {
+                            **cached_response.metadata,
+                            "cache": {"hit": True, "semantic": semantic_hit},
+                            "context_optimization": context.metadata(),
+                        }
+                    }
+                )
+                cached_result = InferenceResult(
+                    response=cached_response,
+                    usage=TokenUsage(
+                        input_tokens=cached_response.usage.get("prompt_tokens"),
+                        output_tokens=cached_response.usage.get("completion_tokens"),
+                        total_tokens=cached_response.usage.get("total_tokens"),
+                        source="provider",
+                    ),
+                    total_latency_ms=0,
+                    estimated_cost_usd=0,
+                )
+                cached_route.trace.append(RoutingTrace(step="cache", detail="response cache hit"))
+                await self.telemetry.record_request(
+                    {
+                        "request_id": request_id,
+                        "selected_model": route.selected_model,
+                        "selected_provider": route.selected_provider,
+                        "success": True,
+                        "total_latency_ms": 0,
+                        "estimated_cost_usd": 0,
+                    }
+                )
+                return request_id, cached_result, cached_route
         started = time.perf_counter()
         deadline = started + self.settings.request_timeout_seconds
         budget = self.settings.default_budget_usd
@@ -89,8 +177,8 @@ class InferenceGateway:
                 try:
                     result = await provider.complete(
                         candidate.model_id,
-                        request.messages,
-                        request.constraints.max_output_tokens,
+                        effective_request.messages,
+                        effective_request.constraints.max_output_tokens,
                         remaining,
                         request_id,
                     )
@@ -121,6 +209,26 @@ class InferenceGateway:
                         break
                     if result.estimated_cost_usd is not None:
                         spent += result.estimated_cost_usd
+                    result.response = result.response.model_copy(
+                        update={
+                            "metadata": {
+                                **result.response.metadata,
+                                "cache": {"hit": False},
+                                "context_optimization": context.metadata(),
+                            }
+                        }
+                    )
+                    if self.cache and self.settings.enable_exact_cache:
+                        self.cache.put(
+                            cache_key,
+                            result.response.model_dump(mode="json", by_alias=True),
+                            route.model_dump(mode="json"),
+                            candidate.model_id,
+                            candidate.provider,
+                            generation,
+                            effective_request.cache_scope,
+                            prompt,
+                        )
                     await self.telemetry.record_attempt(
                         {
                             "request_id": request_id,
