@@ -30,9 +30,7 @@ def summarize(records: list[InferenceRecord], strategy: str) -> dict[str, Any]:
     latencies = [record.latency_ms for record in successful if record.latency_ms is not None]
     qualities = [record.quality_score for record in successful if record.quality_score is not None]
     total_cost = sum(record.estimated_cost_usd or 0 for record in records)
-    input_tokens = [
-        record.input_tokens for record in successful if record.input_tokens is not None
-    ]
+    input_tokens = [record.input_tokens for record in successful if record.input_tokens is not None]
     output_tokens = [
         record.output_tokens for record in successful if record.output_tokens is not None
     ]
