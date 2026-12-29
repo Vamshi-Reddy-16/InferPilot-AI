@@ -110,3 +110,22 @@ def test_context_optimizer_preserves_system_and_reports_reduction() -> None:
     assert result.messages[0].role == "system"
     assert result.duplicate_messages_removed == 1
     assert result.removed_tokens > 0
+
+
+def test_context_optimizer_uses_extractive_excerpt_before_dropping_history() -> None:
+    result = optimize_context(
+        [
+            ChatMessage(role="system", content="Keep this system instruction."),
+            ChatMessage(
+                role="user",
+                content=(
+                    "First essential sentence. Middle redundant detail. Final essential sentence."
+                ),
+            ),
+        ],
+        max_input_tokens=8,
+        compress=True,
+    )
+    assert result.messages[0].role == "system"
+    assert "First essential sentence" in result.messages[-1].content
+    assert result.compressed is True

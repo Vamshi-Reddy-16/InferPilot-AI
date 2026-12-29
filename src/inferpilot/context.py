@@ -30,6 +30,17 @@ def _normalize(value: str) -> str:
     return re.sub(r"\s+", " ", value.strip().lower())
 
 
+def _extractive_excerpt(content: str, target_tokens: int) -> str:
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", content) if part.strip()]
+    if len(sentences) < 3:
+        return content
+    keep = max(2, target_tokens)
+    excerpt = [sentences[0], sentences[-1]]
+    while len(" ".join(excerpt).split()) // 4 > keep and len(excerpt) > 1:
+        excerpt.pop()
+    return " … ".join(excerpt)
+
+
 def optimize_context(
     messages: list[ChatMessage],
     max_input_tokens: int,
@@ -68,8 +79,14 @@ def optimize_context(
             break
         if preserve_system and output[index].role == "system":
             continue
-        current_tokens -= estimate_input_tokens(output[index].content)
-        output.pop(index)
+        message = output[index]
+        excerpt = _extractive_excerpt(message.content, max(2, max_input_tokens // 4))
+        if excerpt != message.content:
+            output[index] = message.model_copy(update={"content": excerpt})
+            current_tokens = sum(estimate_input_tokens(item.content) for item in output)
+        else:
+            current_tokens -= estimate_input_tokens(message.content)
+            output.pop(index)
     final_tokens = sum(estimate_input_tokens(message.content) for message in output)
     return ContextOptimization(
         output, original_tokens, final_tokens, original_tokens - final_tokens, duplicates, True
