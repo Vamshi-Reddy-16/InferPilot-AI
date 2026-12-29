@@ -9,6 +9,7 @@
 | Phase 4B — Real observations and ML readiness | `9cb573a` + `4d14219` | 140 actual model observations; training blocked pending labels/diversity |
 | Phase 5 — Adaptive routing | `9cb573a` | Engineering complete behind explicit adaptive mode; empirical policy comparison pending |
 | Phase 6 — Semantic caching and context optimization | `HEAD` | Exact cache and context infrastructure complete; semantic/live evaluation pending |
+| Phase 7 — Production reliability, security and observability | `HEAD` | Core controls and optional deployment stack implemented; external services pending verification |
 
 Phase 3 establishes pinned dataset manifests, normalized records, deterministic family-aware splits, objective evaluators, isolated code execution, resumable bounded batch inference, streaming SSE, benchmark aggregation, and the Phase 3B benchmark CLI with JSON/CSV/Markdown reports and complete provenance. No learned router or benchmark claim is included.
 
@@ -23,3 +24,5 @@ Phase 4 ML infrastructure, artifact validation, and learned-routing fallback are
 Phase 5 adaptive routing is implemented behind `INFERPILOT_ROUTING_MODE=adaptive`. It applies hard constraints and runtime health filtering, computes a Pareto frontier, scores cost/quality/latency/uncertainty objectives, records confidence escalation, and safely retains deterministic fallback behavior. Learned and deterministic policy comparisons remain pending sufficient labeled held-out data.
 
 Phase 6 now provides opt-in exact-match caching, TTL/LRU capacity controls, cache-scope/model/generation isolation, optional Redis storage, protected invalidation, cache statistics, quality-gated semantic-cache primitives, and explicit context optimization metadata. Semantic caching is disabled unless its optional dependencies and feature flag are configured. Real cold/warm latency, hit-rate, false-hit, token-reduction, and avoided-cost measurements remain outstanding.
+
+Phase 7 adds salted API-key creation/verification/revocation, admin/developer roles, tenant-scoped telemetry, per-tenant in-memory rate limiting, request-size and gateway-concurrency limits, provider closed/open/half-open circuit breakers, cumulative deadlines, correlation IDs, Prometheus-compatible metrics, optional PostgreSQL telemetry, and a Docker Compose stack for API/PostgreSQL/Redis/Prometheus/Grafana. SQLite/in-memory development remains the default. Redis/PostgreSQL/Docker integration and Locust/k6 load measurements remain unverified in this environment; mock-provider load testing and live cache measurements are still outstanding.

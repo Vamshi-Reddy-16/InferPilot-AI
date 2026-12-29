@@ -1,0 +1,10 @@
+{
+  "title": "InferPilot Reliability",
+  "schemaVersion": 39,
+  "panels": [
+    {"type": "timeseries", "title": "Provider errors", "targets": [{"expr": "inferpilot_provider_errors_total"}]},
+    {"type": "timeseries", "title": "Provider successes", "targets": [{"expr": "inferpilot_provider_success_total"}]},
+    {"type": "timeseries", "title": "Request latency", "targets": [{"expr": "inferpilot_request_latency_ms_sum"}]},
+    {"type": "stat", "title": "Cache hits", "targets": [{"expr": "inferpilot_cache_hits_total"}]}
+  ]
+}

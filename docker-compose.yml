@@ -1,0 +1,75 @@
+services:
+  api:
+    build: .
+    environment:
+      INFERPILOT_API_AUTH_REQUIRED: "${INFERPILOT_API_AUTH_REQUIRED:-false}"
+      INFERPILOT_API_ADMIN_BOOTSTRAP_TOKEN: "${INFERPILOT_API_ADMIN_BOOTSTRAP_TOKEN:-}"
+      INFERPILOT_TELEMETRY_BACKEND: postgres
+      INFERPILOT_TELEMETRY_POSTGRES_DSN: postgresql://inferpilot:${POSTGRES_PASSWORD:-inferpilot}@postgres:5432/inferpilot
+      INFERPILOT_CACHE_BACKEND: redis
+      INFERPILOT_CACHE_REDIS_URL: redis://redis:6379/0
+      INFERPILOT_ENABLE_EXACT_CACHE: "${INFERPILOT_ENABLE_EXACT_CACHE:-true}"
+      INFERPILOT_CACHE_ADMIN_TOKEN: "${INFERPILOT_CACHE_ADMIN_TOKEN:-}"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: inferpilot
+      POSTGRES_USER: inferpilot
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-inferpilot}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inferpilot -d inferpilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    volumes:
+      - ./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-change-me}"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres-data:
+  redis-data:
+  prometheus-data:
+  grafana-data:
