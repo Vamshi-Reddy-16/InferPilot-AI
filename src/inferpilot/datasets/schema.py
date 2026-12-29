@@ -66,3 +66,27 @@ def to_jsonl(samples: list[EvaluationSample], path: str) -> None:
     with open(path, "w", encoding="utf-8") as output:
         for sample in samples:
             output.write(json.dumps(sample.model_dump(mode="json"), ensure_ascii=False) + "\n")
+
+
+def from_jsonl(path: str) -> list[EvaluationSample]:
+    """Load validated normalized samples from a JSONL file."""
+    samples: list[EvaluationSample] = []
+    with open(path, encoding="utf-8") as source:
+        for line_number, line in enumerate(source, 1):
+            if not line.strip():
+                continue
+            try:
+                samples.append(EvaluationSample.model_validate(json.loads(line)))
+            except Exception as exc:
+                raise ValueError(f"invalid sample at {path}:{line_number}: {exc}") from exc
+    return samples
+
+
+def jsonl_checksum(samples: list[EvaluationSample]) -> str:
+    """Hash the canonical sample JSONL representation in sample order."""
+    digest = hashlib.sha256()
+    for sample in samples:
+        line = json.dumps(sample.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+        digest.update(line.encode("utf-8"))
+        digest.update(b"\n")
+    return digest.hexdigest()

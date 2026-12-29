@@ -53,6 +53,10 @@ def load_huggingface(key: str, cache_dir: str) -> list[EvaluationSample]:
                     "prompt": data["prompt"],
                     "reference_answer": data.get("test"),
                     "sample_id": data["task_id"],
+                    "metadata": {
+                        "test": data.get("test", ""),
+                        "entry_point": data.get("entry_point", ""),
+                    },
                 }
             )
         elif key == "ifeval":

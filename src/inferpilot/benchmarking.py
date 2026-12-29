@@ -37,6 +37,17 @@ def summarize(records: list[InferenceRecord], strategy: str) -> dict[str, Any]:
         "coverage": len(successful) / len(records) if records else None,
         "coverage_95_ci": proportion_confidence_interval(len(successful), len(records)),
         "failures": len(records) - len(successful),
+        "evaluator_failures": sum(
+            1 for record in records if record.evaluator_error_classification is not None
+        ),
+        "incorrect_answers": sum(
+            1
+            for record in successful
+            if record.evaluator_error_classification is None
+            and record.quality_score is not None
+            and record.quality_score == 0
+        ),
+        "constraint_violations": sum(record.constraint_violations for record in records),
         "mean_quality": statistics.mean(qualities) if qualities else None,
         "mean_latency_ms": statistics.mean(latencies) if latencies else None,
         "median_latency_ms": statistics.median(latencies) if latencies else None,
@@ -44,3 +55,12 @@ def summarize(records: list[InferenceRecord], strategy: str) -> dict[str, Any]:
         "total_inference_cost_usd": total_cost,
         "cost_per_successful_request_usd": total_cost / len(successful) if successful else None,
     }
+
+
+def summarize_by(records: list[InferenceRecord], field: str) -> list[dict[str, Any]]:
+    """Return stable summaries grouped by a record field."""
+    groups: dict[str, list[InferenceRecord]] = {}
+    for record in records:
+        key = str(getattr(record, field, "unknown"))
+        groups.setdefault(key, []).append(record)
+    return [summarize(groups[key], key) for key in sorted(groups)]

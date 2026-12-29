@@ -37,6 +37,7 @@ evaluation = [
 [project.scripts]
 inferpilot-evaluate = "inferpilot.evaluation.harness:main"
 inferpilot-datasets = "inferpilot.datasets.cli:main"
+inferpilot-benchmark = "inferpilot.benchmark:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

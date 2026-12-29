@@ -65,6 +65,7 @@ conda run -n inferpilot ruff format --check .
 conda run -n inferpilot python -m mypy src
 conda run -n inferpilot python -m pytest -q
 python -m inferpilot.evaluation.harness --json
+conda run -n inferpilot python -m inferpilot.benchmark providers
 ```
 
 The existing evaluation command uses synthetic fixtures and analytical model capability metadata. Its latency is routing-harness execution latency, not provider inference latency. Phase 3's dataset and batch commands are reproducible but require the optional evaluation dependencies and explicit live-provider configuration for real model measurements.
@@ -74,3 +75,15 @@ The existing evaluation command uses synthetic fixtures and analytical model cap
 Token estimation is a transparent character-based heuristic, not a tokenizer. Quality, latency, context, and pricing are unavailable until supplied by discovery/configuration; no values are fabricated. Provider time-to-first-token is unavailable for non-streaming calls. The mock provider is not a proxy for an actual LLM. There is no auth, distributed telemetry, or frontend. SQLite is intentionally local and single-process oriented.
 
 Phase 3 adds pinned dataset acquisition, objective evaluators, resumable batch inference, streaming SSE, and benchmark aggregation. See [dataset cards](docs/datasets.md), the [benchmark protocol](docs/benchmark_protocol.md), and [progress tracker](PROGRESS.md). A learned router remains explicitly out of scope.
+
+Phase 3B adds the end-to-end real-provider benchmark command. First normalize a pinned dataset, then run a controlled split:
+
+```bash
+conda run -n inferpilot python -m inferpilot.datasets.cli download gsm8k \
+  --cache-dir data/cache --output-dir data/normalized/gsm8k
+conda run -n inferpilot python -m inferpilot.benchmark run \
+  --dataset gsm8k --samples data/normalized/gsm8k --split test \
+  --limit 10 --concurrency 2 --budget-usd 1.00 --output data/results/gsm8k
+```
+
+Use `--download` on the benchmark command to combine pinned acquisition and normalization. The command refuses to run when no configured real provider is healthy, and never treats mock responses as empirical measurements. Reports contain `report.json`, `records.csv`, `report.md`, per-model manifests, sample IDs, checksums, provider/model identifiers, generation parameters, pricing metadata, seed, and Git commit.

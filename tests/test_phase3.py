@@ -10,11 +10,13 @@ from inferpilot.datasets.pipeline import deduplicate, deterministic_split
 from inferpilot.datasets.schema import EvaluationSample
 from inferpilot.evaluation.batch import BatchRunner, load_records
 from inferpilot.evaluation.evaluators import (
+    evaluate_sample,
     exact_match,
     math_answer_match,
     multiple_choice_accuracy,
     safe_code_execution,
 )
+from inferpilot.evaluation.ml_schema import MLReadyObservation
 from inferpilot.providers.mock import default_providers
 
 
@@ -58,6 +60,27 @@ def test_objective_evaluators_and_safe_code() -> None:
     assert safe_code_execution("raise RuntimeError()", "def check(fn):\n    pass", "x") == 0
 
 
+def test_evaluate_sample_supports_humaneval_metadata() -> None:
+    code_sample = sample("code-1", "write add", "code_generation").model_copy(
+        update={
+            "evaluation_method": "safe_code_execution",
+            "metadata": {
+                "test": "def check(fn):\n    assert fn(2, 3) == 5",
+                "entry_point": "add",
+            },
+        }
+    )
+    assert evaluate_sample(code_sample, "def add(a, b):\n    return a + b") == 1
+
+
+def test_evaluate_sample_reports_invalid_evaluator_input() -> None:
+    code_sample = sample("code-2", "write add", "code_generation").model_copy(
+        update={"evaluation_method": "safe_code_execution", "metadata": {}}
+    )
+    with pytest.raises(ValueError, match="missing test code"):
+        evaluate_sample(code_sample, "def add(a, b):\n    return a + b")
+
+
 @pytest.mark.asyncio
 async def test_batch_runner_checkpoint_and_benchmark_summary() -> None:
     provider = default_providers()[0]
@@ -75,6 +98,43 @@ async def test_batch_runner_checkpoint_and_benchmark_summary() -> None:
         assert summary["coverage"] == 1
 
 
+@pytest.mark.asyncio
+async def test_batch_runner_records_quality_and_evaluator_failures() -> None:
+    provider = default_providers()[0]
+    invalid_code_sample = sample("invalid-code", "write code", "code_generation").model_copy(
+        update={"evaluation_method": "safe_code_execution", "metadata": {}}
+    )
+    regular_sample = sample("regular", "ordinary")
+    with TemporaryDirectory() as directory:
+        path = str(Path(directory) / "results.jsonl")
+        runner = BatchRunner(provider, "mock-small", path, concurrency=1)
+        records = await runner.run([regular_sample, invalid_code_sample], "quality-run")
+        by_id = {record.sample_id: record for record in records}
+        assert by_id["regular"].quality_score == 0
+        assert by_id["regular"].evaluator_error_classification is None
+        assert by_id["invalid-code"].quality_score is None
+        assert by_id["invalid-code"].evaluator_error_classification == "ValueError"
+
+
+@pytest.mark.asyncio
+async def test_batch_runner_enforces_budget_with_rejection_records() -> None:
+    provider = default_providers()[0]
+    with TemporaryDirectory() as directory:
+        path = str(Path(directory) / "results.jsonl")
+        runner = BatchRunner(
+            provider,
+            "mock-small",
+            path,
+            concurrency=2,
+            budget_usd=0,
+            input_cost_per_million=1,
+            output_cost_per_million=1,
+        )
+        records = await runner.run([sample("budget", "ordinary")], "budget-run")
+        assert records[0].success is False
+        assert records[0].error_classification == "budget_exceeded"
+
+
 def test_streaming_sse_and_openai_deviation() -> None:
     client = TestClient(create_app())
     response = client.post(
@@ -89,3 +149,7 @@ def test_streaming_sse_and_openai_deviation() -> None:
 def test_oracle_is_explicitly_non_deployable() -> None:
     assert summarize([], "retrospective-oracle")["oracle_non_deployable"] is True
     assert proportion_confidence_interval(8, 10) is not None
+
+
+def test_ml_ready_schema_is_validated_without_training() -> None:
+    assert MLReadyObservation.model_fields["schema_version"].default == "phase4-observation-1"

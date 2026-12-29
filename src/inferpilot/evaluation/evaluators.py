@@ -91,4 +91,10 @@ def evaluate_sample(sample: EvaluationSample, prediction: str) -> float:
         return multiple_choice_accuracy(prediction, sample.reference_answer or "")
     if sample.evaluation_method == "instruction_checks":
         return instruction_following_score(prediction, sample.reference_answer or "")
+    if sample.evaluation_method == "safe_code_execution":
+        test_code = str(sample.metadata.get("test", sample.reference_answer or ""))
+        entry_point = str(sample.metadata.get("entry_point", ""))
+        if not test_code or not entry_point:
+            raise ValueError("HumanEval sample is missing test code or entry point")
+        return safe_code_execution(prediction, test_code, entry_point)
     return exact_match(prediction, sample.reference_answer or "")
