@@ -117,6 +117,8 @@ async def test_gemini_stream_consumes_async_iterator_with_timeout() -> None:
 def test_error_classification() -> None:
     assert normalize_error(SimpleNamespace(status_code=401)).classification == "authentication"
     assert normalize_error(SimpleNamespace(status_code=429)).transient is True
+    assert normalize_error(SimpleNamespace(status="UNAVAILABLE")).classification == "server"
+    assert normalize_error(SimpleNamespace(code=503)).transient is True
 
 
 @pytest.mark.asyncio

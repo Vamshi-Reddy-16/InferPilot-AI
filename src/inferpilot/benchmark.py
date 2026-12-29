@@ -180,6 +180,9 @@ def write_reports(
         "mean_latency_ms",
         "median_latency_ms",
         "p95_latency_ms",
+        "successful_input_tokens",
+        "successful_output_tokens",
+        "successful_total_tokens",
         "total_inference_cost_usd",
         "cost_per_successful_request_usd",
         "constraint_violations",
@@ -273,6 +276,11 @@ async def run_benchmark(args: argparse.Namespace) -> int:
                 max_latency_ms=args.max_latency_ms,
                 input_cost_per_million=input_rate,
                 output_cost_per_million=output_rate,
+                free_tier=args.free_tier,
+                inter_request_delay_seconds=args.inter_request_delay_seconds,
+                retry_failures=args.retry_failures,
+                max_provider_retries=args.max_provider_retries,
+                retry_backoff_seconds=args.retry_backoff_seconds,
             )
             await runner.run(samples, f"{args.run_id}-{provider.name}-{model}")
             model_records = load_records(str(result_path))
@@ -330,6 +338,11 @@ async def run_benchmark(args: argparse.Namespace) -> int:
                 max_latency_ms=args.max_latency_ms,
                 input_cost_per_million=input_rate,
                 output_cost_per_million=output_rate,
+                free_tier=args.free_tier,
+                inter_request_delay_seconds=args.inter_request_delay_seconds,
+                retry_failures=args.retry_failures,
+                max_provider_retries=args.max_provider_retries,
+                retry_backoff_seconds=args.retry_backoff_seconds,
             )
             await runner.run(assigned, f"{args.run_id}-rule-based-{provider.name}-{model}")
             model_records = load_records(str(result_path))
@@ -383,6 +396,20 @@ def main() -> None:
     run.add_argument("--concurrency", type=int, default=2)
     run.add_argument("--max-requests", type=int)
     run.add_argument("--budget-usd", type=float)
+    run.add_argument(
+        "--free-tier",
+        action="store_true",
+        help="treat verified free-tier generation as $0 for spending enforcement",
+    )
+    run.add_argument(
+        "--inter-request-delay-seconds",
+        type=float,
+        default=6.0,
+        help="minimum delay between requests; 6 seconds is conservative for free-tier RPM",
+    )
+    run.add_argument("--retry-failures", action="store_true")
+    run.add_argument("--max-provider-retries", type=int, default=1)
+    run.add_argument("--retry-backoff-seconds", type=float, default=5)
     run.add_argument("--max-output-tokens", type=int, default=512)
     run.add_argument("--timeout-seconds", type=float, default=60)
     run.add_argument("--max-latency-ms", type=float)

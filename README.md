@@ -86,4 +86,8 @@ conda run -n inferpilot python -m inferpilot.benchmark run \
   --limit 10 --concurrency 2 --budget-usd 1.00 --output data/results/gsm8k
 ```
 
-Use `--download` on the benchmark command to combine pinned acquisition and normalization. The command refuses to run when no configured real provider is healthy, and never treats mock responses as empirical measurements. Reports contain `report.json`, `records.csv`, `report.md`, per-model manifests, sample IDs, checksums, provider/model identifiers, generation parameters, pricing metadata, seed, and Git commit.
+For a project confirmed to be on Gemini's Free tier, add `--free-tier --budget-usd 0` and keep the default six-second request pacing. The runner records free-tier cost as `$0`, checkpoints each sample, and stops on provider quota exhaustion.
+
+Use `--download` on the benchmark command to combine pinned acquisition and normalization. The command refuses to run when no configured real provider is healthy, and never treats mock responses as empirical measurements. Reports contain `report.json`, `records.csv`, `report.md`, per-model manifests, sample IDs, checksums, provider/model identifiers, generation parameters, pricing metadata, seed, Git commit, successful input/output token totals, and latency percentiles. The controlled live pilot is documented in `PROGRESS.md`; its local aggregate report is intentionally ignored because it contains generated benchmark observations.
+
+Phase 4 training infrastructure is available behind an explicit command/configuration path, including TF-IDF and lexical baselines, learned quality/latency estimators, artifact fingerprints, held-out group splits, and safe deterministic-routing fallback. Training is intentionally blocked when the real dataset is too small or lacks labels; no ML performance claim is made from the pilot.

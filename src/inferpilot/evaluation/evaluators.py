@@ -37,17 +37,60 @@ def multiple_choice_accuracy(prediction: str, reference: str) -> float:
 def instruction_following_score(prediction: str, reference: str) -> float:
     """Conservative checks for the common IFEval constraint types."""
     try:
-        constraints: dict[str, Any] = __import__("json").loads(reference)
-    except Exception:
-        return 0.0
+        constraints = __import__("json").loads(reference)
+    except Exception as exc:
+        raise ValueError("invalid instruction-following constraint JSON") from exc
+    items: list[dict[str, Any]] = constraints if isinstance(constraints, list) else [constraints]
     checks: list[bool] = []
-    if "num_words" in constraints:
-        checks.append(len(prediction.split()) >= int(constraints["num_words"]))
-    if "keyword" in constraints:
-        checks.append(str(constraints["keyword"]).lower() in prediction.lower())
-    if "num_sentences" in constraints:
-        checks.append(len(re.findall(r"[.!?]+", prediction)) == int(constraints["num_sentences"]))
-    return sum(checks) / len(checks) if checks else 0.0
+    sentence_count = len(re.findall(r"[^.!?\n]+[.!?]", prediction)) or (
+        1 if prediction.strip() else 0
+    )
+    word_count = len(prediction.split())
+    for item in items:
+        if "forbidden_words" in item:
+            checks.append(
+                not any(str(word).lower() in prediction.lower() for word in item["forbidden_words"])
+            )
+        elif "keyword" in item:
+            checks.append(str(item["keyword"]).lower() in prediction.lower())
+        elif "keywords" in item:
+            checks.append(all(str(word).lower() in prediction.lower() for word in item["keywords"]))
+        elif "num_words" in item:
+            checks.append(_relation_check(word_count, int(item["num_words"]), item.get("relation")))
+        elif "num_sentences" in item:
+            checks.append(
+                _relation_check(sentence_count, int(item["num_sentences"]), item.get("relation"))
+            )
+        elif "num_highlights" in item:
+            highlights = re.findall(r"(?<!\*)\*[^*\n]+\*(?!\*)", prediction)
+            checks.append(len(highlights) == int(item["num_highlights"]))
+        elif "num_paragraphs" in item:
+            checks.append(
+                len([part for part in prediction.split("\n\n") if part.strip()])
+                == int(item["num_paragraphs"])
+            )
+        elif "num_bullets" in item:
+            bullets = re.findall(r"(?m)^\s*(?:[-*+] |\d+[.)] )", prediction)
+            checks.append(len(bullets) == int(item["num_bullets"]))
+        elif "first_word" in item:
+            checks.append(
+                prediction.strip().split(maxsplit=1)[0].lower() == str(item["first_word"]).lower()
+            )
+        elif "end_phrase" in item:
+            checks.append(prediction.rstrip().lower().endswith(str(item["end_phrase"]).lower()))
+        else:
+            raise ValueError(f"unsupported instruction constraint: {sorted(item)}")
+    if not checks:
+        raise ValueError("instruction-following sample has no constraints")
+    return sum(checks) / len(checks)
+
+
+def _relation_check(actual: int, expected: int, relation: str | None) -> bool:
+    if relation in {"less than", "at most"}:
+        return actual <= expected if relation == "at most" else actual < expected
+    if relation in {"greater than", "at least"}:
+        return actual >= expected if relation == "at least" else actual > expected
+    return actual == expected
 
 
 def _sandbox_worker(code: str, test_code: str, entry_point: str, result: Queue[bool]) -> None:

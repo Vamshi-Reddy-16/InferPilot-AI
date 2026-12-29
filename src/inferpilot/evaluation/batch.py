@@ -53,6 +53,11 @@ class BatchRunner:
         max_latency_ms: Optional[float] = None,
         input_cost_per_million: Optional[float] = None,
         output_cost_per_million: Optional[float] = None,
+        free_tier: bool = False,
+        inter_request_delay_seconds: float = 0,
+        retry_failures: bool = False,
+        max_provider_retries: int = 1,
+        retry_backoff_seconds: float = 5,
     ) -> None:
         self.provider = provider
         self.model = model
@@ -67,6 +72,11 @@ class BatchRunner:
         self.max_latency_ms = max_latency_ms
         self.input_cost_per_million = input_cost_per_million
         self.output_cost_per_million = output_cost_per_million
+        self.free_tier = free_tier
+        self.inter_request_delay_seconds = inter_request_delay_seconds
+        self.retry_failures = retry_failures
+        self.max_provider_retries = max(0, max_provider_retries)
+        self.retry_backoff_seconds = max(0, retry_backoff_seconds)
         self._spent = 0.0
         self._reserved = 0.0
         self._lock = asyncio.Lock()
@@ -75,7 +85,13 @@ class BatchRunner:
         if not self.output_path.exists():
             return set()
         with self.output_path.open(encoding="utf-8") as source:
-            return {json.loads(line)["sample_id"] for line in source if line.strip()}
+            completed: set[str] = set()
+            for line in source:
+                if line.strip():
+                    record = json.loads(line)
+                    if not self.retry_failures or record.get("success"):
+                        completed.add(record["sample_id"])
+            return completed
 
     async def run(self, samples: list[EvaluationSample], run_id: str) -> list[InferenceRecord]:
         completed = self._completed()
@@ -85,6 +101,7 @@ class BatchRunner:
         semaphore = asyncio.Semaphore(self.concurrency)
         self.output_path.parent.mkdir(parents=True, exist_ok=True)
         records: list[InferenceRecord] = []
+        last_request_started = [0.0]
 
         if self.budget_usd is not None and (
             self.input_cost_per_million is None or self.output_cost_per_million is None
@@ -100,6 +117,8 @@ class BatchRunner:
                     * (self.input_cost_per_million or 0)
                     + self.max_output_tokens * (self.output_cost_per_million or 0)
                 ) / 1_000_000
+                if self.free_tier:
+                    estimated_request_cost = 0.0
                 async with self._lock:
                     if (
                         self.budget_usd is not None
@@ -134,14 +153,37 @@ class BatchRunner:
                         return
                     self._reserved += estimated_request_cost
                 started = time.perf_counter()
-                try:
-                    result = await self.provider.complete(
-                        self.model,
-                        [ChatMessage(role="user", content=sample.prompt)],
-                        self.max_output_tokens,
-                        self.timeout_seconds,
-                        f"{run_id}:{sample.sample_id}",
+                if self.inter_request_delay_seconds and last_request_started[0]:
+                    await asyncio.sleep(
+                        max(
+                            0,
+                            self.inter_request_delay_seconds
+                            - (time.perf_counter() - last_request_started[0]),
+                        )
                     )
+                last_request_started[0] = time.perf_counter()
+                try:
+                    provider_attempt = 0
+                    while True:
+                        try:
+                            result = await self.provider.complete(
+                                self.model,
+                                [ChatMessage(role="user", content=sample.prompt)],
+                                self.max_output_tokens,
+                                self.timeout_seconds,
+                                f"{run_id}:{sample.sample_id}",
+                            )
+                            break
+                        except ProviderError as exc:
+                            can_retry = (
+                                exc.transient
+                                and exc.classification in {"server", "timeout"}
+                                and provider_attempt < self.max_provider_retries
+                            )
+                            if not can_retry:
+                                raise
+                            provider_attempt += 1
+                            await asyncio.sleep(self.retry_backoff_seconds * provider_attempt)
                     choice = cast(dict[str, Any], result.response.choices[0])
                     message = cast(dict[str, Any], choice.get("message", {}))
                     prediction = str(message.get("content", ""))
@@ -157,7 +199,9 @@ class BatchRunner:
                         and result.total_latency_ms > self.max_latency_ms
                     )
                     estimated_cost = result.estimated_cost_usd
-                    if estimated_cost is None and self.input_cost_per_million is not None:
+                    if self.free_tier:
+                        estimated_cost = 0.0
+                    elif estimated_cost is None and self.input_cost_per_million is not None:
                         estimated_cost = (
                             (result.usage.input_tokens or 0) * self.input_cost_per_million
                             + (result.usage.output_tokens or 0)
@@ -184,6 +228,7 @@ class BatchRunner:
                         {
                             "max_output_tokens": self.max_output_tokens,
                             "timeout_seconds": self.timeout_seconds,
+                            "provider_attempts": provider_attempt + 1,
                         },
                     )
                     async with self._lock:
@@ -211,6 +256,7 @@ class BatchRunner:
                         {
                             "max_output_tokens": self.max_output_tokens,
                             "timeout_seconds": self.timeout_seconds,
+                            "provider_attempts": provider_attempt + 1,
                         },
                     )
                     async with self._lock:
@@ -225,7 +271,12 @@ class BatchRunner:
 
 def load_records(path: str) -> list[InferenceRecord]:
     with open(path, encoding="utf-8") as source:
-        return [InferenceRecord(**json.loads(line)) for line in source if line.strip()]
+        latest: dict[str, InferenceRecord] = {}
+        for line in source:
+            if line.strip():
+                record = InferenceRecord(**json.loads(line))
+                latest[record.sample_id] = record
+        return list(latest.values())
 
 
 def write_run_manifest(

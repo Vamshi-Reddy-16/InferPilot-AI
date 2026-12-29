@@ -12,6 +12,7 @@ from inferpilot.evaluation.batch import BatchRunner, load_records
 from inferpilot.evaluation.evaluators import (
     evaluate_sample,
     exact_match,
+    instruction_following_score,
     math_answer_match,
     multiple_choice_accuracy,
     safe_code_execution,
@@ -45,6 +46,15 @@ def test_dataset_dedup_and_grouped_split() -> None:
     assert {item.prompt_family for rows in splits.values() for item in rows} == {
         f"family-{i}" for i in range(10)
     }
+
+
+def test_multiple_choice_sample_uses_labeled_choices() -> None:
+    assert multiple_choice_accuracy("The answer is B", "B") == 1
+
+
+def test_instruction_evaluator_handles_ifeval_constraint_lists() -> None:
+    reference = '[{"forbidden_words": ["secret"]}, {"keyword": "banana"}]'
+    assert instruction_following_score("banana is public", reference) == 1
 
 
 def test_objective_evaluators_and_safe_code() -> None:
@@ -133,6 +143,21 @@ async def test_batch_runner_enforces_budget_with_rejection_records() -> None:
         records = await runner.run([sample("budget", "ordinary")], "budget-run")
         assert records[0].success is False
         assert records[0].error_classification == "budget_exceeded"
+
+
+def test_load_records_keeps_latest_checkpoint_for_a_sample(tmp_path: object) -> None:
+    path = Path(tmp_path) / "records.jsonl"
+    path.write_text(
+        '{"run_id":"r","sample_id":"s","dataset":"d","model":"m",'
+        '"provider":"p","prediction":null,"quality_score":null,"input_tokens":null,'
+        '"output_tokens":null,"latency_ms":1,"estimated_cost_usd":0,"success":false,'
+        '"error_classification":"server","created_at":"2026-01-01T00:00:00+00:00"}\n'
+        '{"run_id":"r","sample_id":"s","dataset":"d","model":"m",'
+        '"provider":"p","prediction":"ok","quality_score":1,"input_tokens":1,'
+        '"output_tokens":1,"latency_ms":1,"estimated_cost_usd":0,"success":true,'
+        '"error_classification":null,"created_at":"2026-01-01T00:00:01+00:00"}\n'
+    )
+    assert load_records(str(path))[0].success is True
 
 
 def test_streaming_sse_and_openai_deviation() -> None:

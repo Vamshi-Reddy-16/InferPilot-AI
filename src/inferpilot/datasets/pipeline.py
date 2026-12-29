@@ -40,11 +40,15 @@ def load_huggingface(key: str, cache_dir: str) -> list[EvaluationSample]:
                 }
             )
         elif key == "mmlu":
+            choices = [str(choice) for choice in data["choices"]]
+            choice_prompt = "\n".join(
+                f"{chr(65 + index)}. {choice}" for index, choice in enumerate(choices)
+            )
             data.update(
                 {
-                    "prompt": data["question"],
-                    "reference_answer": str(data["answer"]),
-                    "choices": data["choices"],
+                    "prompt": f"{data['question']}\n{choice_prompt}\nAnswer with the letter only.",
+                    "reference_answer": chr(65 + int(data["answer"])),
+                    "choices": choices,
                 }
             )
         elif key == "humaneval":

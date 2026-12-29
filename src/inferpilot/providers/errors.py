@@ -19,11 +19,16 @@ class ProviderError(Exception):
 
 def normalize_error(exc: Exception) -> ProviderError:
     response = getattr(exc, "response", None)
-    status = (
+    raw_status = (
         getattr(exc, "status_code", None)
+        or getattr(exc, "code", None)
         or getattr(exc, "status", None)
         or getattr(response, "status_code", None)
     )
+    try:
+        status = int(raw_status) if raw_status is not None else None
+    except (TypeError, ValueError):
+        status = None
     if status == 401 or status == 403:
         return ProviderError("provider authentication failed", "authentication", False, status)
     if status == 429:
@@ -32,4 +37,6 @@ def normalize_error(exc: Exception) -> ProviderError:
         return ProviderError("provider server error", "server", True, int(status))
     if isinstance(exc, (TimeoutError,)) or "timeout" in type(exc).__name__.lower():
         return ProviderError("provider request timed out", "timeout", True)
+    if str(raw_status).upper() in {"UNAVAILABLE", "INTERNAL", "ABORTED"}:
+        return ProviderError("provider server error", "server", True, status)
     return ProviderError("provider request failed", "provider", False, status)
