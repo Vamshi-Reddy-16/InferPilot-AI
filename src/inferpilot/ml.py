@@ -21,7 +21,7 @@ class TrainingBlockedError(RuntimeError):
 @dataclass(frozen=True)
 class TrainingConfig:
     seed: int = 20261229
-    min_observations: int = 20
+    min_observations: int = 200
     test_fraction: float = 0.25
     evaluation_code_version: str = "phase4-ml-1"
 
@@ -36,6 +36,37 @@ class ObservationRow:
     quality_score: float | None
     latency_ms: float | None
     complexity_label: str | None = None
+
+
+def derive_complexity_label(
+    prompt: str,
+    task_category: str,
+    input_tokens: int | None = None,
+    difficulty: str | None = None,
+) -> str:
+    """Create a reproducible weak label from metadata and prompt size.
+
+    These labels are annotation proxies, not human ground truth. They are suitable for
+    infrastructure smoke tests and must be reported as heuristic labels in experiments.
+    """
+    if difficulty:
+        normalized = difficulty.strip().lower()
+        if normalized in {"easy", "medium", "hard"}:
+            return normalized
+    tokens = input_tokens or max(1, math.ceil(len(prompt) / 4))
+    score = 0
+    if tokens >= 80:
+        score += 1
+    if tokens >= 180:
+        score += 1
+    if (
+        task_category == "mathematical_reasoning"
+        and sum(prompt.count(mark) for mark in "=+-*/") >= 4
+    ):
+        score += 1
+    if task_category == "instruction_following" and prompt.lower().count(" and ") >= 2:
+        score += 1
+    return "hard" if score >= 2 else "medium" if score == 1 else "easy"
 
 
 def lexical_features(prompt: str, input_tokens: int | None = None) -> dict[str, float]:

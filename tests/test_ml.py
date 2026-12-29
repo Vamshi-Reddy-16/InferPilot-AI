@@ -5,6 +5,7 @@ from inferpilot.ml import (
     ObservationRow,
     TrainingBlockedError,
     dataset_fingerprint,
+    derive_complexity_label,
     group_split,
     lexical_features,
     train,
@@ -37,8 +38,14 @@ def test_phase4_features_and_group_split_are_deterministic() -> None:
 
 
 def test_training_blocks_without_sufficient_real_observations(tmp_path: object) -> None:
-    with pytest.raises(TrainingBlockedError, match="at least 20"):
+    with pytest.raises(TrainingBlockedError, match="at least 200"):
         train(rows(), str(tmp_path))
+
+
+def test_complexity_labels_are_reproducible_heuristic_proxies() -> None:
+    assert derive_complexity_label("What is 2 + 2?", "mathematical_reasoning", 5) == "easy"
+    assert derive_complexity_label("long prompt", "knowledge_reasoning", 100) == "medium"
+    assert derive_complexity_label("anything", "knowledge_reasoning", 1, "hard") == "hard"
 
 
 def test_learned_routing_artifact_missing_is_safe() -> None:

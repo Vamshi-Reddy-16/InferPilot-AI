@@ -64,12 +64,15 @@ def select_samples(
     samples: list[EvaluationSample],
     split: str,
     sample_ids: set[str] | None,
+    excluded_sample_ids: set[str] | None,
     limit: int | None,
     seed: int,
 ) -> list[EvaluationSample]:
     selected = [sample for sample in samples if sample.split == split]
     if sample_ids:
         selected = [sample for sample in selected if sample.sample_id in sample_ids]
+    if excluded_sample_ids:
+        selected = [sample for sample in selected if sample.sample_id not in excluded_sample_ids]
     if limit is not None:
         random.Random(seed).shuffle(selected)
         selected = selected[:limit]
@@ -85,6 +88,15 @@ def _sample_file(path: Path, dataset: str, split: str, seed: int, limit: int | N
     raise FileNotFoundError(
         f"normalized samples not found at {candidate}; run the dataset download first"
     )
+
+
+def _excluded_sample_ids(paths: list[str]) -> set[str]:
+    excluded: set[str] = set()
+    for path in paths:
+        for record in load_records(path):
+            if record.success:
+                excluded.add(record.sample_id)
+    return excluded
 
 
 def _pricing_for(model: str, settings: Settings) -> dict[str, Any]:
@@ -209,6 +221,7 @@ async def run_benchmark(args: argparse.Namespace) -> int:
         from_jsonl(str(sample_path)),
         args.split,
         set(args.sample_id) if args.sample_id else None,
+        _excluded_sample_ids(args.exclude_records),
         args.limit,
         args.seed,
     )
@@ -384,6 +397,12 @@ def main() -> None:
     run.add_argument("--cache-dir", default="data/cache")
     run.add_argument("--split", default="test")
     run.add_argument("--sample-id", action="append")
+    run.add_argument(
+        "--exclude-records",
+        action="append",
+        default=[],
+        help="checkpoint JSONL file; exclude sample IDs already observed successfully",
+    )
     run.add_argument("--limit", type=int)
     run.add_argument("--seed", type=int, default=20261228)
     run.add_argument("--provider", action="append", choices=["openai", "gemini", "ollama"])
