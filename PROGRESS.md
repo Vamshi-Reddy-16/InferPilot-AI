@@ -5,7 +5,9 @@
 | Phase 1 — Core foundation | `e2f9a0d` | Complete |
 | Phase 2 — Live multi-provider gateway | `3d59dfd` | Complete |
 | GitHub license reconciliation | `a2bf0a6` | Complete |
-| Phase 3 — Evaluation dataset and benchmarking | `191381a` + Phase 3B/3C milestone | Complete for controlled pilot; broader collection remains limited |
+| Phase 3 — Evaluation dataset and benchmarking | `191381a` + Phase 3B/3C milestone | Complete for controlled pilot; broader collection in progress |
+| Phase 4B — Real observations and ML readiness | `9cb573a` + `4d14219` | 140 actual model observations; training blocked pending labels/diversity |
+| Phase 5 — Adaptive routing | `9cb573a` | Engineering complete behind explicit adaptive mode; empirical policy comparison pending |
 
 Phase 3 establishes pinned dataset manifests, normalized records, deterministic family-aware splits, objective evaluators, isolated code execution, resumable bounded batch inference, streaming SSE, benchmark aggregation, and the Phase 3B benchmark CLI with JSON/CSV/Markdown reports and complete provenance. No learned router or benchmark claim is included.
 
@@ -13,4 +15,8 @@ Phase 3B infrastructure is implemented and covered by tests. A controlled live G
 
 The validated pilot used `gemini-3.1-flash-lite` and `gemini-3.5-flash-lite`: 26 logical requests, 25 successful responses, one transient provider failure, and no paid requests. The corrected aggregate is in the ignored local artifact `data/results/pilot-final/`. `gemini-3.8-flash` was discovered but excluded after repeated high-demand server failures.
 
-Phase 4 ML infrastructure, artifact validation, and learned-routing fallback are implemented, but real training is blocked until a substantially larger, diverse, leakage-resistant labeled observation set is collected. The deterministic router remains the default.
+Phase 4B collection now contains 140 actual model observations across 70 paired prompt IDs: GSM8K, MMLU, and IFEval. The corrected aggregate is in `data/results/expansion-v1-corrected/aggregate/` locally and remains ignored. Aggregate coverage is 92.86%, mean quality is 0.8641, mean latency is 3359.69 ms, p95 latency is 9448.49 ms, 26,657 successful-response tokens were recorded, and reported cost is `$0.00`. IFEval evaluator failures were reduced to zero by adding common structural, frequency, language-marker, and postscript checks; remaining failures are provider failures.
+
+Phase 4 ML infrastructure, artifact validation, and learned-routing fallback are implemented, but real training is still blocked: current observations do not carry request-complexity labels, and the raw checkpoint set includes provider failures that must be excluded or corrected before fitting. No model metrics or artifacts are fabricated.
+
+Phase 5 adaptive routing is implemented behind `INFERPILOT_ROUTING_MODE=adaptive`. It applies hard constraints and runtime health filtering, computes a Pareto frontier, scores cost/quality/latency/uncertainty objectives, records confidence escalation, and safely retains deterministic fallback behavior. Learned and deterministic policy comparisons remain pending sufficient labeled held-out data.

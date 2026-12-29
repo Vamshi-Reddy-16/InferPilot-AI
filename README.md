@@ -74,7 +74,7 @@ The existing evaluation command uses synthetic fixtures and analytical model cap
 
 Token estimation is a transparent character-based heuristic, not a tokenizer. Quality, latency, context, and pricing are unavailable until supplied by discovery/configuration; no values are fabricated. Provider time-to-first-token is unavailable for non-streaming calls. The mock provider is not a proxy for an actual LLM. There is no auth, distributed telemetry, or frontend. SQLite is intentionally local and single-process oriented.
 
-Phase 3 adds pinned dataset acquisition, objective evaluators, resumable batch inference, streaming SSE, and benchmark aggregation. See [dataset cards](docs/datasets.md), the [benchmark protocol](docs/benchmark_protocol.md), and [progress tracker](PROGRESS.md). A learned router remains explicitly out of scope.
+Phase 3 adds pinned dataset acquisition, objective evaluators, resumable batch inference, streaming SSE, and benchmark aggregation. See [dataset cards](docs/datasets.md), the [benchmark protocol](docs/benchmark_protocol.md), and [progress tracker](PROGRESS.md). Phase 4 training remains data-gated; Phase 5 adaptive routing is available only when explicitly enabled.
 
 Phase 3B adds the end-to-end real-provider benchmark command. First normalize a pinned dataset, then run a controlled split:
 
@@ -91,3 +91,5 @@ For a project confirmed to be on Gemini's Free tier, add `--free-tier --budget-u
 Use `--download` on the benchmark command to combine pinned acquisition and normalization. The command refuses to run when no configured real provider is healthy, and never treats mock responses as empirical measurements. Reports contain `report.json`, `records.csv`, `report.md`, per-model manifests, sample IDs, checksums, provider/model identifiers, generation parameters, pricing metadata, seed, Git commit, successful input/output token totals, and latency percentiles. The controlled live pilot is documented in `PROGRESS.md`; its local aggregate report is intentionally ignored because it contains generated benchmark observations.
 
 Phase 4 training infrastructure is available behind an explicit command/configuration path, including TF-IDF and lexical baselines, learned quality/latency estimators, artifact fingerprints, held-out group splits, and safe deterministic-routing fallback. Training is intentionally blocked when the real dataset is too small or lacks labels; no ML performance claim is made from the pilot.
+
+Phase 5 adaptive routing can be enabled with `INFERPILOT_ROUTING_MODE=adaptive`. It enforces hard cost, latency, quality, context, and runtime-health constraints; selects among Pareto-optimal candidates using configurable cost/quality/latency/uncertainty weights; emits confidence and escalation traces; and keeps deterministic routing as the safe fallback when learned artifacts are unavailable or invalid. Policy comparisons require held-out real observations and are not claimed from synthetic harness data.
