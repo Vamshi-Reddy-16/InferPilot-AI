@@ -74,7 +74,7 @@ The existing evaluation command uses synthetic fixtures and analytical model cap
 
 ## Limitations and roadmap
 
-Token estimation is a transparent character-based heuristic, not a tokenizer. Quality, latency, context, and pricing are unavailable until supplied by discovery/configuration; no values are fabricated. Provider time-to-first-token is unavailable for non-streaming calls. The mock provider is not a proxy for an actual LLM. There is no auth, distributed telemetry, or frontend. SQLite is intentionally local and single-process oriented.
+Token estimation is a transparent character-based heuristic, not a tokenizer. Quality, latency, context, and pricing are unavailable until supplied by discovery/configuration; no values are fabricated. Provider time-to-first-token is unavailable for non-streaming calls. The mock provider is not a proxy for an actual LLM. API-key authentication is opt-in and persisted as salted hashes; SQLite remains local and single-process oriented unless PostgreSQL/Redis deployment is enabled.
 
 Phase 3 adds pinned dataset acquisition, objective evaluators, resumable batch inference, streaming SSE, and benchmark aggregation. See [dataset cards](docs/datasets.md), the [benchmark protocol](docs/benchmark_protocol.md), and [progress tracker](PROGRESS.md). Phase 4 training remains data-gated; Phase 5 adaptive routing is available only when explicitly enabled.
 
@@ -121,6 +121,8 @@ npm run e2e
 ```
 
 The browser smoke test verifies navigation and shell accessibility. Full live-provider measurements, semantic-cache measurements, PostgreSQL/Redis deployment verification, and ML training remain separate backend limitations documented in `PROGRESS.md`.
+
+Phase 9 adds tenant-filtered latency percentiles and time-series telemetry at `/v1/metrics/summary` and `/v1/metrics/timeseries`, report discovery at `/v1/benchmarks/reports`, ML artifact status at `/v1/ml/status`, persisted API-key records, and optional OpenTelemetry spans that record only sanitized request metadata. A two-call live Gemini smoke benchmark was run on the confirmed Free-tier project with `--budget-usd 0`; it is an actual measurement, not a replacement for the larger dataset.
 
 For multi-window benchmark collection, pass prior successful `records.jsonl` files with repeated `--exclude-records` options. The runner excludes their successful sample IDs before deterministic selection, while failed attempts remain eligible for retry. Phase 4 complexity labels use a documented weak-label protocol based on dataset difficulty metadata, token length, and task-specific structural features; these labels are explicitly proxies, not human ground truth.
 

@@ -43,3 +43,12 @@ def test_cache_stats_and_protected_invalidation() -> None:
     assert client.get("/v1/cache/stats").status_code == 200
     assert client.delete("/v1/cache").status_code == 403
     assert client.get("/metrics").status_code == 200
+
+
+def test_phase9_telemetry_reports_and_ml_status_endpoints() -> None:
+    summary = client.get("/v1/metrics/summary")
+    assert summary.status_code == 200
+    assert {"p50_latency_ms", "p95_latency_ms", "p99_latency_ms"}.issubset(summary.json())
+    assert client.get("/v1/metrics/timeseries").status_code == 200
+    assert client.get("/v1/benchmarks/reports").status_code == 200
+    assert client.get("/v1/ml/status").status_code == 200

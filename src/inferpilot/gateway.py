@@ -171,6 +171,9 @@ class InferenceGateway:
                         "success": True,
                         "total_latency_ms": 0,
                         "estimated_cost_usd": 0,
+                        "input_tokens": cached_response.usage.get("prompt_tokens"),
+                        "output_tokens": cached_response.usage.get("completion_tokens"),
+                        "total_tokens": cached_response.usage.get("total_tokens"),
                     }
                 )
                 return request_id, cached_result, cached_route
@@ -290,6 +293,9 @@ class InferenceGateway:
                             "success": True,
                             "total_latency_ms": (time.perf_counter() - started) * 1000,
                             "estimated_cost_usd": result.estimated_cost_usd,
+                            "input_tokens": result.usage.input_tokens,
+                            "output_tokens": result.usage.output_tokens,
+                            "total_tokens": result.usage.total_tokens,
                         }
                     )
                     self.metrics.observe(

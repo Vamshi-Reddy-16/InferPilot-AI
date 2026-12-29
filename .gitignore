@@ -12,6 +12,7 @@ build/
 .env
 !.env.example
 inferpilot.db
+data/*.db
 data/cache/
 data/normalized/
 data/results/

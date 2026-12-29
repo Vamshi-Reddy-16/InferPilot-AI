@@ -1,6 +1,9 @@
 export type ProviderStatus = { provider: string; status: string; configured: boolean; detail?: string | null; discovered_models?: number }
 export type Model = { model_id: string; provider: string; context_window: number; input_cost_per_million?: number | null; output_cost_per_million?: number | null; quality_score?: number | null; latency_ms?: number | null; supported: boolean; status: string; pricing_source?: string | null; pricing_effective_date?: string | null }
-export type MetricsSummary = { requests: number; successes: number; failures: number; success_rate: number | null; average_latency_ms: number | null; total_estimated_cost_usd: number | null; attempts: number }
+export type MetricsSummary = { requests: number; successes: number; failures: number; success_rate: number | null; average_latency_ms: number | null; median_latency_ms?: number | null; p50_latency_ms?: number | null; p95_latency_ms?: number | null; p99_latency_ms?: number | null; total_estimated_cost_usd: number | null; successful_total_tokens?: number; attempts: number }
+export type TimeBucket = { timestamp: string; requests: number; successes: number; average_latency_ms?: number | null; p50_latency_ms?: number | null; p95_latency_ms?: number | null; p99_latency_ms?: number | null; tokens: number; estimated_cost_usd: number }
+export type BenchmarkReport = { report_id: string; summary: Record<string, unknown> }
+export type MlStatus = { trained: boolean; artifact_path: string; metrics: Record<string, unknown> | null; status: string }
 export type CacheStats = { exact_hits: number; semantic_hits: number; misses: number; false_hit_rejections: number; sets: number; evictions: number; invalidations: number; backend_errors: number; entries: number; hit_rate: number }
 export type Trace = { step: string; detail: string }
 export type Candidate = { model_id: string; provider: string; estimated_cost_usd?: number | null; expected_quality_score?: number | null; estimated_latency_ms?: number | null; prediction_uncertainty?: number | null; confidence?: number | null; eligible: boolean; rejection_reasons: string[] }

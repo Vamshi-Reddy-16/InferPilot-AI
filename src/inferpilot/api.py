@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -33,6 +34,7 @@ from inferpilot.registry import ModelRegistry
 from inferpilot.routing import RoutingEngine
 from inferpilot.security import ApiKeyStore, Principal, RateLimiter, RedisRateLimiter
 from inferpilot.telemetry import PostgresTelemetryStore, TelemetryStore
+from inferpilot.tracing import request_span
 
 
 def _model_list(value: str) -> list[str]:
@@ -81,7 +83,7 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
         backend=backend,
     )
     gateway = InferenceGateway(active_providers, registry, telemetry, settings, cache)
-    keys = ApiKeyStore()
+    keys = ApiKeyStore(settings.api_key_store_path)
     limiter = (
         RedisRateLimiter.from_url(settings.rate_limit_redis_url, settings.requests_per_minute)
         if settings.rate_limit_redis_url
@@ -123,7 +125,10 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
     @app.middleware("http")
     async def correlation_id(request: Request, call_next: object) -> object:
         request_id = request.headers.get("X-Request-ID") or __import__("uuid").uuid4().hex
-        response = await call_next(request)  # type: ignore[operator]
+        with request_span(request.url.path) as span:
+            if span is not None and hasattr(span, "set_attribute"):
+                span.set_attribute("http.request_id", request_id)
+            response = await call_next(request)  # type: ignore[operator]
         response.headers["X-Request-ID"] = request_id
         return response
 
@@ -197,8 +202,60 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
             ) from exc
 
     @app.get("/v1/metrics/summary", tags=["telemetry"])
-    async def metrics_summary() -> dict[str, object]:
-        return await telemetry.summary()
+    async def metrics_summary(x_api_key: str | None = Header(default=None)) -> dict[str, object]:
+        principal = principal_for(x_api_key)
+        return await telemetry.summary(
+            principal.tenant_id if principal.key_id != "anonymous" else None
+        )
+
+    @app.get("/v1/metrics/timeseries", tags=["telemetry"])
+    async def metrics_timeseries(
+        hours: int = 24,
+        bucket_minutes: int = 60,
+        x_api_key: str | None = Header(default=None),
+    ) -> list[dict[str, object]]:
+        principal = principal_for(x_api_key)
+        return await telemetry.timeseries(
+            hours,
+            bucket_minutes,
+            principal.tenant_id if principal.key_id != "anonymous" else None,
+        )
+
+    @app.get("/v1/benchmarks/reports", tags=["benchmarks"])
+    async def benchmark_reports() -> list[dict[str, object]]:
+        root = Path("data/results")
+        reports: list[dict[str, object]] = []
+        for report_path in sorted(root.glob("**/report.json")):
+            try:
+                payload = json.loads(report_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            reports.append(
+                {
+                    "report_id": str(report_path.parent.relative_to(root)),
+                    "summary": payload,
+                }
+            )
+        return reports
+
+    @app.get("/v1/ml/status", tags=["ml"])
+    async def ml_status() -> dict[str, object]:
+        artifact = Path(settings.learned_artifact_path)
+        metrics_path = artifact.with_name("metrics.json")
+        metrics_payload: object = None
+        if metrics_path.is_file():
+            try:
+                metrics_payload = json.loads(metrics_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                metrics_payload = {"status": "invalid_metrics"}
+        return {
+            "trained": artifact.is_file(),
+            "artifact_path": str(artifact),
+            "metrics": metrics_payload,
+            "status": "available"
+            if artifact.is_file()
+            else "blocked_insufficient_or_unavailable_data",
+        }
 
     @app.get("/v1/cache/stats", tags=["cache"])
     async def cache_stats() -> dict[str, int | float]:

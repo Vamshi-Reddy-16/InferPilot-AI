@@ -3,8 +3,10 @@
 import hashlib
 import hmac
 import secrets
+import sqlite3
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from threading import Lock
 
 
@@ -29,9 +31,19 @@ class _KeyRecord:
 class ApiKeyStore:
     """In-memory API-key store; only salted hashes are retained."""
 
-    def __init__(self) -> None:
+    def __init__(self, path: str | None = None) -> None:
         self._records: dict[str, _KeyRecord] = {}
         self._lock = Lock()
+        self._path = path
+        if path:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(path) as db:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS api_keys ("
+                    "key_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, role TEXT NOT NULL, "
+                    "salt BLOB NOT NULL, digest BLOB NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, "
+                    "last_used_at REAL)"
+                )
 
     @staticmethod
     def _digest(secret: str, salt: bytes) -> bytes:
@@ -48,17 +60,44 @@ class ApiKeyStore:
         record = _KeyRecord(key_id, tenant_id, role, salt, self._digest(secret, salt))
         with self._lock:
             self._records[key_id] = record
+            if self._path:
+                with sqlite3.connect(self._path) as db:
+                    db.execute(
+                        "INSERT INTO api_keys "
+                        "(key_id, tenant_id, role, salt, digest, revoked) "
+                        "VALUES (?, ?, ?, ?, ?, 0)",
+                        (key_id, tenant_id, role, salt, record.digest),
+                    )
         return secret, Principal(tenant_id, role, key_id)
 
     def verify(self, presented: str | None) -> Principal | None:
         if not presented or not presented.startswith("ipk_"):
             return None
         with self._lock:
-            for record in self._records.values():
+            records = list(self._records.values())
+            if self._path:
+                with sqlite3.connect(self._path) as db:
+                    rows = db.execute(
+                        "SELECT key_id, tenant_id, role, salt, digest, revoked, last_used_at "
+                        "FROM api_keys"
+                    ).fetchall()
+                records = [
+                    _KeyRecord(row[0], row[1], row[2], row[3], row[4], bool(row[5]), row[6])
+                    for row in rows
+                ]
+            for record in records:
                 if record.revoked:
                     continue
                 if hmac.compare_digest(self._digest(presented, record.salt), record.digest):
                     record.last_used_at = time.time()
+                    if self._path:
+                        with sqlite3.connect(self._path) as db:
+                            db.execute(
+                                "UPDATE api_keys SET last_used_at = ? WHERE key_id = ?",
+                                (record.last_used_at, record.key_id),
+                            )
+                    else:
+                        self._records[record.key_id] = record
                     return Principal(record.tenant_id, record.role, record.key_id)
         return None
 
@@ -66,13 +105,22 @@ class ApiKeyStore:
         with self._lock:
             record = self._records.get(key_id)
             if record is None:
-                return False
+                if not self._path:
+                    return False
+                with sqlite3.connect(self._path) as db:
+                    cursor = db.execute(
+                        "UPDATE api_keys SET revoked = 1 WHERE key_id = ?", (key_id,)
+                    )
+                    return cursor.rowcount > 0
             record.revoked = True
+            if self._path:
+                with sqlite3.connect(self._path) as db:
+                    db.execute("UPDATE api_keys SET revoked = 1 WHERE key_id = ?", (key_id,))
             return True
 
     def audit(self) -> list[dict[str, object]]:
         with self._lock:
-            return [
+            memory_records: list[dict[str, object]] = [
                 {
                     "key_id": record.key_id,
                     "tenant_id": record.tenant_id,
@@ -81,6 +129,23 @@ class ApiKeyStore:
                     "last_used_at": record.last_used_at,
                 }
                 for record in self._records.values()
+            ]
+            if not self._path:
+                return memory_records
+            with sqlite3.connect(self._path) as db:
+                rows = db.execute(
+                    "SELECT key_id, tenant_id, role, revoked, last_used_at FROM api_keys "
+                    "ORDER BY key_id"
+                ).fetchall()
+            return [
+                {
+                    "key_id": row[0],
+                    "tenant_id": row[1],
+                    "role": row[2],
+                    "revoked": bool(row[3]),
+                    "last_used_at": row[4],
+                }
+                for row in rows
             ]
 
 

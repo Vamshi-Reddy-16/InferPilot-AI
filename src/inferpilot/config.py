@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     telemetry_db_path: str = "./inferpilot.db"
     telemetry_backend: str = Field(default="sqlite", pattern="^(sqlite|postgres)$")
     telemetry_postgres_dsn: str | None = None
+    api_key_store_path: str = "./data/api_keys.db"
     max_retries: int = Field(default=2, ge=0, le=5)
     retry_base_delay_seconds: float = Field(default=0.2, ge=0, le=30)
     request_timeout_seconds: float = Field(default=60, gt=0, le=600)
