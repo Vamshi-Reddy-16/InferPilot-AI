@@ -31,7 +31,7 @@ from inferpilot.providers.ollama import OllamaProvider
 from inferpilot.providers.openai import OpenAIProvider
 from inferpilot.registry import ModelRegistry
 from inferpilot.routing import RoutingEngine
-from inferpilot.security import ApiKeyStore, Principal, RateLimiter
+from inferpilot.security import ApiKeyStore, Principal, RateLimiter, RedisRateLimiter
 from inferpilot.telemetry import PostgresTelemetryStore, TelemetryStore
 
 
@@ -82,7 +82,11 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
     )
     gateway = InferenceGateway(active_providers, registry, telemetry, settings, cache)
     keys = ApiKeyStore()
-    limiter = RateLimiter(settings.requests_per_minute)
+    limiter = (
+        RedisRateLimiter.from_url(settings.rate_limit_redis_url, settings.requests_per_minute)
+        if settings.rate_limit_redis_url
+        else RateLimiter(settings.requests_per_minute)
+    )
     metrics = Metrics()
     gateway.metrics = metrics
     learned_estimator = (

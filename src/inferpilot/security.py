@@ -117,6 +117,14 @@ class RedisRateLimiter:
         self.limit = requests_per_minute
         self.prefix = prefix
 
+    @classmethod
+    def from_url(cls, url: str, requests_per_minute: int) -> "RedisRateLimiter":
+        try:
+            from redis import Redis  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError("install the cache extra to use Redis rate limiting") from exc
+        return cls(Redis.from_url(url), requests_per_minute)
+
     def allow(self, tenant_id: str, now: float | None = None) -> bool:
         window = int((now if now is not None else time.time()) // 60)
         key = f"{self.prefix}{tenant_id}:{window}"
