@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     default_policy: str = Field(default="balanced", pattern="^(balanced|cost|quality|latency)$")
     max_request_tokens: int = Field(default=8192, ge=1)
     telemetry_db_path: str = "./inferpilot.db"
+    telemetry_backend: str = Field(default="sqlite", pattern="^(sqlite|postgres)$")
+    telemetry_postgres_dsn: str | None = None
     max_retries: int = Field(default=2, ge=0, le=5)
     retry_base_delay_seconds: float = Field(default=0.2, ge=0, le=30)
     request_timeout_seconds: float = Field(default=60, gt=0, le=600)
@@ -48,6 +50,12 @@ class Settings(BaseSettings):
     cache_admin_token: str | None = None
     enable_context_optimization: bool = False
     context_compression: bool = False
+    api_auth_required: bool = False
+    api_admin_bootstrap_token: str | None = None
+    requests_per_minute: int = Field(default=120, gt=0)
+    max_concurrent_requests: int = Field(default=32, gt=0)
+    circuit_failure_threshold: int = Field(default=3, gt=0)
+    circuit_recovery_seconds: float = Field(default=30, gt=0)
 
 
 @lru_cache

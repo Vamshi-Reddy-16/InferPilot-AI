@@ -101,6 +101,12 @@ class ChatCompletionRequest(RouteRequest):
         return value.strip() if value and value.strip() else None
 
 
+class ApiKeyCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str = Field(min_length=1, max_length=128)
+    role: Literal["admin", "developer"] = "developer"
+
+
 class ChatCompletionResponse(BaseModel):
     id: str
     object_: Literal["chat.completion"] = Field(default="chat.completion", alias="object")

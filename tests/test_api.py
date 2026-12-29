@@ -31,3 +31,4 @@ def test_validation_error() -> None:
 def test_cache_stats_and_protected_invalidation() -> None:
     assert client.get("/v1/cache/stats").status_code == 200
     assert client.delete("/v1/cache").status_code == 403
+    assert client.get("/metrics").status_code == 200

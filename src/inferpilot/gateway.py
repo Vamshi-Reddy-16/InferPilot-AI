@@ -10,6 +10,7 @@ from inferpilot.adaptive import AdaptiveObjective, AdaptiveRoutingEngine
 from inferpilot.cache import CacheManager
 from inferpilot.config import Settings
 from inferpilot.context import ContextOptimization, optimize_context
+from inferpilot.metrics import Metrics
 from inferpilot.models import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -21,8 +22,9 @@ from inferpilot.models import (
 from inferpilot.providers.base import InferenceProvider
 from inferpilot.providers.errors import ProviderError
 from inferpilot.registry import ModelRegistry
+from inferpilot.reliability import ProviderCircuitRegistry
 from inferpilot.routing import RoutingEngine
-from inferpilot.telemetry import TelemetryStore
+from inferpilot.telemetry import PostgresTelemetryStore, TelemetryStore
 
 
 class InferenceGateway:
@@ -30,15 +32,22 @@ class InferenceGateway:
         self,
         providers: list[InferenceProvider],
         registry: ModelRegistry,
-        telemetry: TelemetryStore,
+        telemetry: TelemetryStore | PostgresTelemetryStore,
         settings: Settings,
         cache: CacheManager | None = None,
+        circuits: ProviderCircuitRegistry | None = None,
+        metrics: Metrics | None = None,
     ) -> None:
         self.providers = {provider.name: provider for provider in providers}
         self.registry = registry
         self.telemetry = telemetry
         self.settings = settings
         self.cache = cache
+        self.circuits = circuits or ProviderCircuitRegistry(
+            settings.circuit_failure_threshold, settings.circuit_recovery_seconds
+        )
+        self._concurrency = asyncio.Semaphore(settings.max_concurrent_requests)
+        self.metrics = metrics or Metrics()
 
     def route(self, request: ChatCompletionRequest) -> RouteResponse:
         if self.settings.routing_mode == "adaptive":
@@ -63,6 +72,12 @@ class InferenceGateway:
     async def complete(
         self, request: ChatCompletionRequest
     ) -> tuple[str, InferenceResult, RouteResponse]:
+        async with self._concurrency:
+            return await self._complete(request)
+
+    async def _complete(
+        self, request: ChatCompletionRequest
+    ) -> tuple[str, InferenceResult, RouteResponse]:
         request_id = str(uuid.uuid4())
         context = (
             optimize_context(
@@ -81,11 +96,17 @@ class InferenceGateway:
             )
         )
         effective_request = request.model_copy(update={"messages": context.messages})
+        estimated_request_tokens = sum(
+            max(1, (len(message.content) + 3) // 4) for message in effective_request.messages
+        )
+        if estimated_request_tokens > self.settings.max_request_tokens:
+            raise ProviderError("request exceeds configured size limit", "request_too_large")
         route = self.route(effective_request)
         if not route.candidates or not route.selected_model:
             await self.telemetry.record_request(
                 {
                     "request_id": request_id,
+                    "tenant_id": effective_request.cache_scope,
                     "success": False,
                     "error_classification": "no_eligible_model",
                 }
@@ -117,6 +138,7 @@ class InferenceGateway:
                 )
                 semantic_hit = cached is not None
             if cached is not None:
+                self.metrics.inc("inferpilot_cache_hits_total")
                 cached_response = ChatCompletionResponse.model_validate(cached.response)
                 cached_route = RouteResponse.model_validate(cached.route)
                 cached_response = cached_response.model_copy(
@@ -143,6 +165,7 @@ class InferenceGateway:
                 await self.telemetry.record_request(
                     {
                         "request_id": request_id,
+                        "tenant_id": effective_request.cache_scope,
                         "selected_model": route.selected_model,
                         "selected_provider": route.selected_provider,
                         "success": True,
@@ -162,6 +185,9 @@ class InferenceGateway:
             provider = self.providers.get(candidate.provider)
             if provider is None:
                 continue
+            if not await self.circuits.allow(candidate.provider):
+                errors.append(f"circuit open: {candidate.provider}")
+                continue
             if budget is not None and (
                 candidate.estimated_cost_usd is None
                 or spent + candidate.estimated_cost_usd > budget
@@ -175,12 +201,20 @@ class InferenceGateway:
             attempt_started = time.perf_counter()
             for retry in range(self.settings.max_retries + 1):
                 try:
+                    remaining = deadline - time.perf_counter()
+                    if remaining <= 0:
+                        errors.append("request deadline exceeded")
+                        break
                     result = await provider.complete(
                         candidate.model_id,
                         effective_request.messages,
                         effective_request.constraints.max_output_tokens,
                         remaining,
                         request_id,
+                    )
+                    await self.circuits.success(candidate.provider)
+                    self.metrics.inc(
+                        "inferpilot_provider_success_total", labels={"provider": candidate.provider}
                     )
                     capability = next(
                         (
@@ -232,6 +266,7 @@ class InferenceGateway:
                     await self.telemetry.record_attempt(
                         {
                             "request_id": request_id,
+                            "tenant_id": effective_request.cache_scope,
                             "provider": candidate.provider,
                             "model": candidate.model_id,
                             "attempt_number": index + retry + 1,
@@ -249,6 +284,7 @@ class InferenceGateway:
                     await self.telemetry.record_request(
                         {
                             "request_id": request_id,
+                            "tenant_id": effective_request.cache_scope,
                             "selected_model": candidate.model_id,
                             "selected_provider": candidate.provider,
                             "success": True,
@@ -256,12 +292,21 @@ class InferenceGateway:
                             "estimated_cost_usd": result.estimated_cost_usd,
                         }
                     )
+                    self.metrics.observe(
+                        "inferpilot_request_latency_ms", (time.perf_counter() - started) * 1000
+                    )
                     return request_id, result, route
                 except ProviderError as exc:
+                    await self.circuits.failure(candidate.provider)
+                    self.metrics.inc(
+                        "inferpilot_provider_errors_total",
+                        labels={"provider": candidate.provider, "error": exc.classification},
+                    )
                     errors.append(exc.classification)
                     await self.telemetry.record_attempt(
                         {
                             "request_id": request_id,
+                            "tenant_id": effective_request.cache_scope,
                             "provider": candidate.provider,
                             "model": candidate.model_id,
                             "attempt_number": index + retry + 1,
@@ -287,6 +332,7 @@ class InferenceGateway:
         await self.telemetry.record_request(
             {
                 "request_id": request_id,
+                "tenant_id": effective_request.cache_scope,
                 "success": False,
                 "total_latency_ms": (time.perf_counter() - started) * 1000,
                 "error_classification": errors[-1] if errors else "provider_unavailable",
@@ -297,6 +343,11 @@ class InferenceGateway:
         )
 
     async def stream(self, request: ChatCompletionRequest) -> AsyncIterator[tuple[str, bool]]:
+        async with self._concurrency:
+            async for item in self._stream(request):
+                yield item
+
+    async def _stream(self, request: ChatCompletionRequest) -> AsyncIterator[tuple[str, bool]]:
         """Yield provider chunks; fallback is forbidden after the first chunk."""
         request_id = str(uuid.uuid4())
         route = self.route(request)
@@ -321,6 +372,7 @@ class InferenceGateway:
             await self.telemetry.record_request(
                 {
                     "request_id": request_id,
+                    "tenant_id": request.cache_scope,
                     "selected_model": route.selected_model,
                     "selected_provider": route.selected_provider,
                     "success": False,
@@ -333,6 +385,7 @@ class InferenceGateway:
             await self.telemetry.record_request(
                 {
                     "request_id": request_id,
+                    "tenant_id": request.cache_scope,
                     "selected_model": route.selected_model,
                     "selected_provider": route.selected_provider,
                     "success": False,
@@ -344,6 +397,7 @@ class InferenceGateway:
         await self.telemetry.record_request(
             {
                 "request_id": request_id,
+                "tenant_id": request.cache_scope,
                 "selected_model": route.selected_model,
                 "selected_provider": route.selected_provider,
                 "success": True,

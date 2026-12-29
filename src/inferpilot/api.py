@@ -4,8 +4,8 @@ import json
 from collections.abc import AsyncIterator
 from typing import Optional
 
-from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from inferpilot import __version__
 from inferpilot.adaptive import AdaptiveObjective, AdaptiveRoutingEngine
@@ -14,6 +14,7 @@ from inferpilot.config import Settings, get_settings
 from inferpilot.gateway import InferenceGateway
 from inferpilot.learned import LearnedEstimator
 from inferpilot.logging import configure_logging
+from inferpilot.metrics import Metrics
 from inferpilot.models import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -30,7 +31,8 @@ from inferpilot.providers.ollama import OllamaProvider
 from inferpilot.providers.openai import OpenAIProvider
 from inferpilot.registry import ModelRegistry
 from inferpilot.routing import RoutingEngine
-from inferpilot.telemetry import TelemetryStore
+from inferpilot.security import ApiKeyStore, Principal, RateLimiter
+from inferpilot.telemetry import PostgresTelemetryStore, TelemetryStore
 
 
 def _model_list(value: str) -> list[str]:
@@ -53,7 +55,11 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
     configure_logging(settings.log_level)
     active_providers = providers or configured_providers(settings)
     registry = ModelRegistry(active_providers, settings.pricing_json)
-    telemetry = TelemetryStore(settings.telemetry_db_path)
+    telemetry = (
+        PostgresTelemetryStore(settings.telemetry_postgres_dsn)
+        if settings.telemetry_backend == "postgres" and settings.telemetry_postgres_dsn
+        else TelemetryStore(settings.telemetry_db_path)
+    )
     embedder = None
     if settings.enable_semantic_cache:
         try:
@@ -75,6 +81,10 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
         backend=backend,
     )
     gateway = InferenceGateway(active_providers, registry, telemetry, settings, cache)
+    keys = ApiKeyStore()
+    limiter = RateLimiter(settings.requests_per_minute)
+    metrics = Metrics()
+    gateway.metrics = metrics
     learned_estimator = (
         LearnedEstimator.load(settings.learned_artifact_path)
         if settings.enable_learned_routing
@@ -85,6 +95,33 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
         version=__version__,
         description="Multi-provider LLM inference gateway. Live provider integrations are opt-in.",
     )
+
+    def principal_for(api_key: str | None) -> Principal:
+        principal = keys.verify(api_key)
+        if principal is None:
+            if settings.api_auth_required:
+                raise HTTPException(status_code=401, detail="invalid API credentials")
+            return Principal("public", "developer", "anonymous")
+        return principal
+
+    def enforce_rate_limit(principal: Principal) -> None:
+        if not limiter.allow(principal.tenant_id):
+            raise HTTPException(status_code=429, detail="tenant rate limit exceeded")
+
+    def require_admin(api_key: str | None, admin_token: str | None) -> Principal:
+        if settings.api_admin_bootstrap_token and admin_token == settings.api_admin_bootstrap_token:
+            return Principal("system", "admin", "bootstrap")
+        principal = principal_for(api_key)
+        if principal.role != "admin":
+            raise HTTPException(status_code=403, detail="admin role required")
+        return principal
+
+    @app.middleware("http")
+    async def correlation_id(request: Request, call_next: object) -> object:
+        request_id = request.headers.get("X-Request-ID") or __import__("uuid").uuid4().hex
+        response = await call_next(request)  # type: ignore[operator]
+        response.headers["X-Request-ID"] = request_id
+        return response
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:
@@ -100,7 +137,12 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
         return registry.models()
 
     @app.post("/v1/route", response_model=RouteResponse, tags=["routing"])
-    async def route(request: RouteRequest) -> RouteResponse:
+    async def route(
+        request: RouteRequest, x_api_key: str | None = Header(default=None)
+    ) -> RouteResponse:
+        principal = principal_for(x_api_key)
+        enforce_rate_limit(principal)
+        request = request.model_copy(update={"cache_scope": principal.tenant_id})
         if settings.routing_mode == "adaptive":
             return AdaptiveRoutingEngine(
                 registry.models(),
@@ -116,7 +158,12 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
         return RoutingEngine(registry.models(), learned_estimator).route(request)
 
     @app.post("/v1/chat/completions", response_model=ChatCompletionResponse, tags=["chat"])
-    async def chat(request: ChatCompletionRequest) -> ChatCompletionResponse:
+    async def chat(
+        request: ChatCompletionRequest, x_api_key: str | None = Header(default=None)
+    ) -> ChatCompletionResponse:
+        principal = principal_for(x_api_key)
+        enforce_rate_limit(principal)
+        request = request.model_copy(update={"cache_scope": principal.tenant_id})
         if request.stream:
 
             async def events() -> AsyncIterator[str]:
@@ -153,6 +200,10 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
     async def cache_stats() -> dict[str, int | float]:
         return cache.snapshot()
 
+    @app.get("/metrics", include_in_schema=False)
+    async def prometheus_metrics() -> PlainTextResponse:
+        return PlainTextResponse(metrics.render(), media_type="text/plain; version=0.0.4")
+
     @app.delete("/v1/cache", tags=["cache"])
     async def invalidate_cache(
         x_cache_admin_token: str | None = Header(default=None),
@@ -163,14 +214,54 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
         return cache.snapshot()
 
     @app.get("/v1/requests/{request_id}", tags=["telemetry"])
-    async def request_trace(request_id: str) -> dict[str, object]:
-        trace = await telemetry.get_request(request_id)
+    async def request_trace(
+        request_id: str, x_api_key: str | None = Header(default=None)
+    ) -> dict[str, object]:
+        principal = principal_for(x_api_key)
+        trace = await telemetry.get_request(
+            request_id, principal.tenant_id if principal.key_id != "anonymous" else None
+        )
         if trace is None:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "request_not_found", "message": "Request ID not found"},
             )
         return trace
+
+    @app.post("/v1/admin/keys", tags=["admin"])
+    async def create_api_key(
+        body: object,
+        x_api_key: str | None = Header(default=None),
+        x_admin_token: str | None = Header(default=None),
+    ) -> dict[str, object]:
+        from inferpilot.models import ApiKeyCreateRequest
+
+        require_admin(x_api_key, x_admin_token)
+        request_body = ApiKeyCreateRequest.model_validate(body)
+        secret, principal = keys.create_key(request_body.tenant_id, request_body.role)
+        return {
+            "api_key": secret,
+            "key_id": principal.key_id,
+            "tenant_id": principal.tenant_id,
+            "role": principal.role,
+        }
+
+    @app.delete("/v1/admin/keys/{key_id}", tags=["admin"])
+    async def revoke_api_key(
+        key_id: str,
+        x_api_key: str | None = Header(default=None),
+        x_admin_token: str | None = Header(default=None),
+    ) -> dict[str, bool]:
+        require_admin(x_api_key, x_admin_token)
+        return {"revoked": keys.revoke(key_id)}
+
+    @app.get("/v1/admin/keys/audit", tags=["admin"])
+    async def audit_api_keys(
+        x_api_key: str | None = Header(default=None),
+        x_admin_token: str | None = Header(default=None),
+    ) -> list[dict[str, object]]:
+        require_admin(x_api_key, x_admin_token)
+        return keys.audit()
 
     return app
 
