@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from inferpilot.models import (
 )
 from inferpilot.providers.base import InferenceProvider
 from inferpilot.providers.errors import ProviderError, normalize_error
+from inferpilot.providers.gemini import GeminiProvider
 from inferpilot.providers.openai import OpenAIProvider
 from inferpilot.registry import ModelRegistry
 from inferpilot.telemetry import TelemetryStore
@@ -90,6 +92,26 @@ async def test_openai_response_parsing_and_missing_usage() -> None:
     )
     assert result.response.choices[0]["message"] == {"role": "assistant", "content": "hello"}
     assert result.usage.source == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_consumes_async_iterator_with_timeout() -> None:
+    provider = GeminiProvider("secret", ["gemini-test"])
+
+    async def stream(**_: object) -> AsyncIterator[object]:
+        yield SimpleNamespace(text="hello ")
+        yield SimpleNamespace(text="world")
+
+    provider._client = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content_stream=stream))
+    )
+    chunks = [
+        chunk
+        async for chunk in provider.stream(
+            "gemini-test", [ChatMessage(role="user", content="hi")], 10, 1, "req-1"
+        )
+    ]
+    assert "".join(chunks) == "hello world"
 
 
 def test_error_classification() -> None:

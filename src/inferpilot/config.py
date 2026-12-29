@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_models: str = ""
     pricing_json: str = "{}"
+    enable_learned_routing: bool = False
+    learned_artifact_path: str = "./data/models/models.joblib"
 
 
 @lru_cache

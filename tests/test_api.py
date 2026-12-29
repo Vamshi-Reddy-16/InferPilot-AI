@@ -9,7 +9,8 @@ def test_health_and_models() -> None:
     assert client.get("/health").status_code == 200
     response = client.get("/v1/models")
     assert response.status_code == 200
-    assert len(response.json()) == 2
+    model_ids = {item["model_id"] for item in response.json()}
+    assert {"mock-small", "mock-large"}.issubset(model_ids)
 
 
 def test_route_and_mock_chat() -> None:

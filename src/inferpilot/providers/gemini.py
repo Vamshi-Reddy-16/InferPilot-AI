@@ -126,18 +126,16 @@ class GeminiProvider(InferenceProvider):
 
         prompt = "\n".join(f"{message.role}: {message.content}" for message in messages)
         try:
-            stream = await asyncio.wait_for(
-                self._client.aio.models.generate_content_stream(
+            async with asyncio.timeout(timeout_seconds):
+                stream = self._client.aio.models.generate_content_stream(
                     model=model,
                     contents=prompt,
                     config=types.GenerateContentConfig(max_output_tokens=max_output_tokens),
-                ),
-                timeout=timeout_seconds,
-            )
-            async for chunk in stream:
-                text = getattr(chunk, "text", "") or ""
-                if text:
-                    yield text
+                )
+                async for chunk in stream:
+                    text = getattr(chunk, "text", "") or ""
+                    if text:
+                        yield text
         except asyncio.CancelledError:
             raise
         except TimeoutError as exc:

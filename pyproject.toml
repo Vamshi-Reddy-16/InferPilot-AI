@@ -33,6 +33,10 @@ evaluation = [
   "pyarrow>=15,<22",
   "tiktoken>=0.7,<1.0",
 ]
+ml = [
+  "joblib>=1.4,<2.0",
+  "scikit-learn>=1.5,<2.0",
+]
 
 [project.scripts]
 inferpilot-evaluate = "inferpilot.evaluation.harness:main"
@@ -67,5 +71,5 @@ init_typed = true
 warn_required_dynamic_aliases = true
 
 [[tool.mypy.overrides]]
-module = ["datasets", "pyarrow", "pyarrow.parquet"]
+module = ["datasets", "pyarrow", "pyarrow.parquet", "joblib", "scipy", "scipy.sparse", "sklearn.*"]
 ignore_missing_imports = true

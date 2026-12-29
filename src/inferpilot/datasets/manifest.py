@@ -25,7 +25,7 @@ DATASETS = [
         "gsm8k",
         "openai/gsm8k",
         "740312add88f781978c0658806c59bc2815b9866",
-        "c30699e8356da336a370243923dbaf21066bb9fe",
+        "main",
         "test",
         "mathematical_reasoning",
         "MIT",
@@ -36,7 +36,7 @@ DATASETS = [
     DatasetSpec(
         "mmlu",
         "cais/mmlu",
-        "7dce6050a7d6d172f3cc5c32aa97f52fa1a2e544",
+        "c30699e8356da336a370243923dbaf21066bb9fe",
         "all",
         "test",
         "knowledge_reasoning",
@@ -48,7 +48,7 @@ DATASETS = [
     DatasetSpec(
         "humaneval",
         "openai/openai_humaneval",
-        "966cd89545d6b6acfd7638bc708b98261ca58e84",
+        "7dce6050a7d6d172f3cc5c32aa97f52fa1a2e544",
         None,
         "test",
         "code_generation",
@@ -60,7 +60,7 @@ DATASETS = [
     DatasetSpec(
         "ifeval",
         "google/IFEval",
-        "main",
+        "966cd89545d6b6acfd7638bc708b98261ca58e84",
         None,
         "train",
         "instruction_following",

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from inferpilot.learned import LearnedEstimator
 from inferpilot.models import (
     ModelCapability,
     RouteCandidate,
@@ -36,8 +37,13 @@ POLICIES = {
 
 
 class RoutingEngine:
-    def __init__(self, capabilities: list[ModelCapability]) -> None:
+    def __init__(
+        self,
+        capabilities: list[ModelCapability],
+        learned_estimator: LearnedEstimator | None = None,
+    ) -> None:
         self._capabilities = capabilities
+        self._learned_estimator = learned_estimator
 
     def route(self, request: RouteRequest) -> RouteResponse:
         policy_name = request.policy or "balanced"
@@ -52,7 +58,15 @@ class RoutingEngine:
             RoutingTrace(step="policy", detail=f"Applied '{policy.name}' policy"),
         ]
         candidates: list[RouteCandidate] = []
+        learned_used = False
         for capability in self._capabilities:
+            expected_quality = capability.quality_score
+            expected_latency = capability.latency_ms
+            if self._learned_estimator is not None:
+                prediction = self._learned_estimator.predict(request, capability)
+                if prediction is not None:
+                    expected_quality, expected_latency = prediction
+                    learned_used = True
             cost = None
             if (
                 capability.input_cost_per_million is not None
@@ -68,8 +82,7 @@ class RoutingEngine:
             if input_tokens + output_tokens > capability.context_window:
                 reasons.append("context window is too small")
             if request.constraints.max_latency_ms is not None and (
-                capability.latency_ms is None
-                or capability.latency_ms > request.constraints.max_latency_ms
+                expected_latency is None or expected_latency > request.constraints.max_latency_ms
             ):
                 reasons.append(
                     "latency is unavailable"
@@ -83,8 +96,7 @@ class RoutingEngine:
                     "pricing is unavailable" if cost is None else "cost constraint exceeded"
                 )
             if request.constraints.min_quality_score is not None and (
-                capability.quality_score is None
-                or capability.quality_score < request.constraints.min_quality_score
+                expected_quality is None or expected_quality < request.constraints.min_quality_score
             ):
                 reasons.append(
                     "quality is unavailable"
@@ -96,13 +108,20 @@ class RoutingEngine:
                     model_id=capability.model_id,
                     provider=capability.provider,
                     estimated_cost_usd=cost,
-                    expected_quality_score=capability.quality_score,
-                    estimated_latency_ms=capability.latency_ms,
+                    expected_quality_score=expected_quality,
+                    estimated_latency_ms=expected_latency,
                     eligible=not reasons,
                     rejection_reasons=reasons,
                 )
             )
         eligible = [candidate for candidate in candidates if candidate.eligible]
+        if learned_used:
+            trace.append(
+                RoutingTrace(
+                    step="learned_estimates",
+                    detail="Used validated learned quality/latency estimates",
+                )
+            )
         trace.append(
             RoutingTrace(
                 step="eligibility",

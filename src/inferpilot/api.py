@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from inferpilot import __version__
 from inferpilot.config import Settings, get_settings
 from inferpilot.gateway import InferenceGateway
+from inferpilot.learned import LearnedEstimator
 from inferpilot.logging import configure_logging
 from inferpilot.models import (
     ChatCompletionRequest,
@@ -52,6 +53,11 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
     registry = ModelRegistry(active_providers, settings.pricing_json)
     telemetry = TelemetryStore(settings.telemetry_db_path)
     gateway = InferenceGateway(active_providers, registry, telemetry, settings)
+    learned_estimator = (
+        LearnedEstimator.load(settings.learned_artifact_path)
+        if settings.enable_learned_routing
+        else None
+    )
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
@@ -73,7 +79,7 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
 
     @app.post("/v1/route", response_model=RouteResponse, tags=["routing"])
     async def route(request: RouteRequest) -> RouteResponse:
-        return RoutingEngine(registry.models()).route(request)
+        return RoutingEngine(registry.models(), learned_estimator).route(request)
 
     @app.post("/v1/chat/completions", response_model=ChatCompletionResponse, tags=["chat"])
     async def chat(request: ChatCompletionRequest) -> ChatCompletionResponse:
