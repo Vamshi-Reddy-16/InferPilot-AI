@@ -6,6 +6,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 
+from inferpilot.adaptive import AdaptiveObjective, AdaptiveRoutingEngine
 from inferpilot.config import Settings
 from inferpilot.models import ChatCompletionRequest, InferenceResult, RouteResponse
 from inferpilot.providers.base import InferenceProvider
@@ -29,6 +30,23 @@ class InferenceGateway:
         self.settings = settings
 
     def route(self, request: ChatCompletionRequest) -> RouteResponse:
+        if self.settings.routing_mode == "adaptive":
+            estimator = None
+            if self.settings.enable_learned_routing:
+                from inferpilot.learned import LearnedEstimator
+
+                estimator = LearnedEstimator.load(self.settings.learned_artifact_path)
+            return AdaptiveRoutingEngine(
+                self.registry.models(),
+                estimator,
+                AdaptiveObjective(
+                    self.settings.adaptive_cost_weight,
+                    self.settings.adaptive_quality_weight,
+                    self.settings.adaptive_latency_weight,
+                    self.settings.adaptive_uncertainty_weight,
+                    self.settings.adaptive_confidence_threshold,
+                ),
+            ).route(request)
         return RoutingEngine(self.registry.models()).route(request)
 
     async def complete(

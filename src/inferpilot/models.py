@@ -69,6 +69,8 @@ class RouteCandidate(BaseModel):
     estimated_cost_usd: Optional[float]
     expected_quality_score: Optional[float]
     estimated_latency_ms: Optional[float]
+    prediction_uncertainty: Optional[float] = None
+    confidence: Optional[float] = None
     eligible: bool
     rejection_reasons: list[str] = Field(default_factory=list)
 
@@ -81,6 +83,8 @@ class RouteResponse(BaseModel):
     estimated_cost_usd: Optional[float]
     expected_quality_score: Optional[float]
     estimated_latency_ms: Optional[float]
+    routing_confidence: Optional[float] = None
+    escalated: bool = False
     candidates: list[RouteCandidate]
     trace: list[RoutingTrace]
     rejection_reason: Optional[str] = None

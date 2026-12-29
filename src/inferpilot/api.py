@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 
 from inferpilot import __version__
+from inferpilot.adaptive import AdaptiveObjective, AdaptiveRoutingEngine
 from inferpilot.config import Settings, get_settings
 from inferpilot.gateway import InferenceGateway
 from inferpilot.learned import LearnedEstimator
@@ -79,6 +80,18 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
 
     @app.post("/v1/route", response_model=RouteResponse, tags=["routing"])
     async def route(request: RouteRequest) -> RouteResponse:
+        if settings.routing_mode == "adaptive":
+            return AdaptiveRoutingEngine(
+                registry.models(),
+                learned_estimator,
+                AdaptiveObjective(
+                    settings.adaptive_cost_weight,
+                    settings.adaptive_quality_weight,
+                    settings.adaptive_latency_weight,
+                    settings.adaptive_uncertainty_weight,
+                    settings.adaptive_confidence_threshold,
+                ),
+            ).route(request)
         return RoutingEngine(registry.models(), learned_estimator).route(request)
 
     @app.post("/v1/chat/completions", response_model=ChatCompletionResponse, tags=["chat"])

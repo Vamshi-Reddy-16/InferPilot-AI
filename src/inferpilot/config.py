@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     pricing_json: str = "{}"
     enable_learned_routing: bool = False
     learned_artifact_path: str = "./data/models/models.joblib"
+    routing_mode: str = Field(default="deterministic", pattern="^(deterministic|adaptive)$")
+    adaptive_cost_weight: float = Field(default=0.35, ge=0)
+    adaptive_quality_weight: float = Field(default=0.40, ge=0)
+    adaptive_latency_weight: float = Field(default=0.25, ge=0)
+    adaptive_uncertainty_weight: float = Field(default=0.15, ge=0)
+    adaptive_confidence_threshold: float = Field(default=0.55, ge=0, le=1)
 
 
 @lru_cache
