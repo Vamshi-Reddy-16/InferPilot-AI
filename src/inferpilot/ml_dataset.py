@@ -28,6 +28,18 @@ def _records(path: str) -> list[dict[str, Any]]:
         return [json.loads(line) for line in source if line.strip()]
 
 
+def _optional_int(value: object) -> int | None:
+    if value in (None, ""):
+        return None
+    return int(float(str(value)))
+
+
+def _optional_float(value: object) -> float | None:
+    if value in (None, ""):
+        return None
+    return float(str(value))
+
+
 def load_observations(
     record_files: list[str], sample_dirs: list[str]
 ) -> tuple[list[ObservationRow], dict[str, Any]]:
@@ -66,6 +78,9 @@ def load_observations(
                     int(sample.get("input_tokens") or 0),
                     sample.get("difficulty"),
                 ),
+                input_tokens=_optional_int(record.get("input_tokens")),
+                output_tokens=_optional_int(record.get("output_tokens")),
+                estimated_cost_usd=_optional_float(record.get("estimated_cost_usd")),
             )
             deduplicated[(row.sample_id, row.model, str(record.get("provider", "")))] = row
     rows = sorted(deduplicated.values(), key=lambda item: (item.sample_id, item.model))

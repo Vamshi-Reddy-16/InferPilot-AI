@@ -30,6 +30,9 @@ def test_ml_dataset_deduplicates_and_excludes_invalid_records(tmp_path: object) 
                 "success": True,
                 "quality_score": 1,
                 "latency_ms": 10,
+                "input_tokens": 5,
+                "output_tokens": 7,
+                "estimated_cost_usd": 0,
             }
         )
         + "\n"
@@ -41,3 +44,6 @@ def test_ml_dataset_deduplicates_and_excludes_invalid_records(tmp_path: object) 
     assert len(rows) == 1
     assert manifest["valid_unique_observations"] == 1
     assert manifest["excluded"]["failed"] == 1
+    assert rows[0].input_tokens == 5
+    assert rows[0].output_tokens == 7
+    assert rows[0].estimated_cost_usd == 0

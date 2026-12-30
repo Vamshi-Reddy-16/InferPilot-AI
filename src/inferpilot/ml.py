@@ -38,6 +38,9 @@ class ObservationRow:
     quality_score: float | None
     latency_ms: float | None
     complexity_label: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    estimated_cost_usd: float | None = None
 
 
 def derive_complexity_label(
@@ -170,17 +173,28 @@ def train(
     tfidf = tools["TfidfVectorizer"](ngram_range=(1, 2), min_df=1, max_features=4000)
     categories = tools["DictVectorizer"](sparse=True)
     numerics = tools["DictVectorizer"](sparse=True)
-    text_matrix = tfidf.fit_transform([row.prompt for row in rows])
+    train_rows = [rows[index] for index in train_indices]
+    test_rows = [rows[index] for index in test_indices]
+    text_matrix = tfidf.fit_transform([row.prompt for row in train_rows])
+    test_text_matrix = tfidf.transform([row.prompt for row in test_rows])
     categorical_matrix = categories.fit_transform(
-        [{"task_category": row.task_category, "model": row.model} for row in rows]
+        [{"task_category": row.task_category, "model": row.model} for row in train_rows]
     )
-    numeric_matrix = numerics.fit_transform([lexical_features(row.prompt) for row in rows])
-    matrix = tools["hstack"]([text_matrix, categorical_matrix, numeric_matrix]).tocsr()
-    train_x, test_x = matrix[train_indices], matrix[test_indices]
+    test_categorical_matrix = categories.transform(
+        [{"task_category": row.task_category, "model": row.model} for row in test_rows]
+    )
+    numeric_matrix = numerics.fit_transform([lexical_features(row.prompt) for row in train_rows])
+    test_numeric_matrix = numerics.transform([lexical_features(row.prompt) for row in test_rows])
+    train_x = tools["hstack"]([text_matrix, categorical_matrix, numeric_matrix]).tocsr()
+    test_x = tools["hstack"](
+        [test_text_matrix, test_categorical_matrix, test_numeric_matrix]
+    ).tocsr()
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     complexity_y = [str(labels[index]) for index in range(len(rows))]
-    complexity_logistic = tools["LogisticRegression"](max_iter=2000, random_state=config.seed)
+    complexity_logistic = tools["LogisticRegression"](
+        max_iter=2000, tol=1e-3, random_state=config.seed
+    )
     complexity_logistic.fit(train_x, [complexity_y[index] for index in train_indices])
     complexity_gradient = tools["GradientBoostingClassifier"](random_state=config.seed)
     complexity_gradient.fit(train_x.toarray(), [complexity_y[index] for index in train_indices])
@@ -205,12 +219,26 @@ def train(
     complexity_prob = complexity_logistic.predict_proba(test_x)
     complexity_pred = complexity_logistic.predict(test_x)
     complexity_true = [complexity_y[index] for index in test_indices]
+    quality_true = [quality_y[index] for index in test_indices]
+    latency_true = [latency_y[index] for index in test_indices]
+    majority_label = max(
+        {
+            label: sum(complexity_y[index] == label for index in train_indices)
+            for label in set(labels)
+        },
+        key=lambda label: sum(complexity_y[index] == label for index in train_indices),
+    )
+    train_quality_mean = sum(quality_y[index] for index in train_indices) / len(train_indices)
+    train_latency_mean = sum(latency_y[index] for index in train_indices) / len(train_indices)
     metrics = {
         "dataset_fingerprint": dataset_fingerprint(rows),
         "train_observations": len(train_indices),
         "test_observations": len(test_indices),
         "held_out_prompt_families": sorted({rows[index].prompt_family for index in test_indices}),
         "complexity_logistic_accuracy": tools["accuracy_score"](complexity_true, complexity_pred),
+        "complexity_majority_accuracy": tools["accuracy_score"](
+            complexity_true, [majority_label] * len(complexity_true)
+        ),
         "complexity_logistic_f1_weighted": tools["f1_score"](
             complexity_true, complexity_pred, average="weighted"
         ),
@@ -226,37 +254,31 @@ def train(
         "complexity_gradient_accuracy": tools["accuracy_score"](
             complexity_true, complexity_gradient.predict(test_x.toarray())
         ),
-        "quality_mae": tools["mean_absolute_error"](
-            [quality_y[index] for index in test_indices], quality_pred
+        "quality_mae": tools["mean_absolute_error"](quality_true, quality_pred),
+        "quality_rmse": tools["mean_squared_error"](quality_true, quality_pred) ** 0.5,
+        "quality_mean_baseline_mae": tools["mean_absolute_error"](
+            quality_true, [train_quality_mean] * len(quality_true)
         ),
-        "quality_rmse": tools["mean_squared_error"](
-            [quality_y[index] for index in test_indices], quality_pred
-        )
-        ** 0.5,
         "quality_residual_std": float(
             math.sqrt(
                 sum(
-                    (quality_y[index] - quality_pred[position]) ** 2
-                    for position, index in enumerate(test_indices)
+                    (quality_true[position] - quality_pred[position]) ** 2
+                    for position in range(len(test_indices))
                 )
                 / max(1, len(test_indices) - 1)
             )
         ),
-        "latency_ridge_mae": tools["mean_absolute_error"](
-            [latency_y[index] for index in test_indices], latency_pred
-        ),
-        "latency_ridge_rmse": tools["mean_squared_error"](
-            [latency_y[index] for index in test_indices], latency_pred
-        )
-        ** 0.5,
-        "latency_forest_mae": tools["mean_absolute_error"](
-            [latency_y[index] for index in test_indices], latency_forest_pred
+        "latency_ridge_mae": tools["mean_absolute_error"](latency_true, latency_pred),
+        "latency_ridge_rmse": tools["mean_squared_error"](latency_true, latency_pred) ** 0.5,
+        "latency_forest_mae": tools["mean_absolute_error"](latency_true, latency_forest_pred),
+        "latency_mean_baseline_mae": tools["mean_absolute_error"](
+            latency_true, [train_latency_mean] * len(latency_true)
         ),
         "latency_residual_std_ms": float(
             math.sqrt(
                 sum(
-                    (latency_y[index] - latency_pred[position]) ** 2
-                    for position, index in enumerate(test_indices)
+                    (latency_true[position] - latency_pred[position]) ** 2
+                    for position in range(len(test_indices))
                 )
                 / max(1, len(test_indices) - 1)
             )
