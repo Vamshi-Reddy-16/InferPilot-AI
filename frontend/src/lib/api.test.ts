@@ -28,4 +28,15 @@ describe('streamChat', () => {
     await expect(streamChat({}, () => undefined, new AbortController().signal)).rejects.toThrow('429: quota exhausted')
     vi.unstubAllGlobals()
   })
+
+  it('surfaces sanitized SSE error events', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      'data: {"error":{"code":"provider","message":"provider request failed"}}\n\ndata: [DONE]\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    )))
+    await expect(streamChat({}, () => undefined, new AbortController().signal)).rejects.toThrow(
+      'provider: provider request failed',
+    )
+    vi.unstubAllGlobals()
+  })
 })

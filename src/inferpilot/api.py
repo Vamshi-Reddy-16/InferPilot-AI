@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Body, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
@@ -319,7 +319,7 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
 
     @app.post("/v1/admin/keys", tags=["admin"])
     async def create_api_key(
-        body: object,
+        body: object = Body(...),
         x_api_key: str | None = Header(default=None),
         x_admin_token: str | None = Header(default=None),
     ) -> dict[str, object]:

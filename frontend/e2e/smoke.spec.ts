@@ -3,7 +3,11 @@ import { expect, test } from '@playwright/test'
 test('Studio shell exposes the primary workspaces', async ({ page }) => {
   await page.goto('/')
   await expect(page).toHaveTitle('InferPilot Studio')
-  await expect(page.getByText('InferPilot Studio')).toBeVisible()
+  if (await page.getByText('Sign in to InferPilot Studio', { exact: true }).isVisible()) {
+    await page.getByLabel('API key').fill(process.env.INFERPILOT_TEST_API_KEY ?? '')
+    await page.getByRole('button', { name: 'Continue' }).click()
+  }
+  await expect(page.getByText('InferPilot Studio', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Overview' })).toBeVisible()
   await page.screenshot({ path: 'test-results/studio-overview.png', fullPage: true })
   await page.getByRole('link', { name: 'Routing Intelligence' }).click()

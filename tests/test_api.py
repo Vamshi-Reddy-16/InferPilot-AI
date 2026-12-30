@@ -1,3 +1,6 @@
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
 from inferpilot.api import create_app
@@ -53,3 +56,23 @@ def test_phase9_telemetry_reports_and_ml_status_endpoints() -> None:
     assert client.get("/v1/benchmarks/reports").status_code == 200
     assert client.get("/v1/ml/status").status_code == 200
     assert client.get("/health").headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_admin_key_creation_accepts_json_body(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from inferpilot.config import get_settings
+
+    monkeypatch.setenv("INFERPILOT_API_ADMIN_BOOTSTRAP_TOKEN", "test-admin")
+    monkeypatch.setenv("INFERPILOT_API_KEY_STORE_PATH", str(tmp_path / "keys.db"))
+    get_settings.cache_clear()
+    try:
+        response = TestClient(create_app()).post(
+            "/v1/admin/keys",
+            headers={"X-Admin-Token": "test-admin"},
+            json={"tenant_id": "tenant-a", "role": "developer"},
+        )
+        assert response.status_code == 200
+        assert response.json()["api_key"].startswith("ipk_")
+    finally:
+        get_settings.cache_clear()

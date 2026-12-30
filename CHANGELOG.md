@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.2 — 2026-12-30
+
+- Fixed authenticated admin API-key creation to accept JSON request bodies.
+- Propagated sanitized SSE provider errors to the Studio playground instead of
+  rendering an empty assistant response.
+- Added authenticated desktop/mobile Playwright coverage and configurable local
+  Vite API proxy targets.
+
 ## 1.0.0-rc.1 — 2026-12-30
 
 Release candidate for the evidence-backed InferPilot gateway.

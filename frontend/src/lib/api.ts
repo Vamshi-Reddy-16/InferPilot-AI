@@ -40,7 +40,19 @@ export async function streamChat(payload: Record<string, unknown>, onToken: (tok
     for (const event of events) {
       const line = event.split('\n').find((item) => item.startsWith('data: ')); if (!line) continue
       const data = line.slice(6); if (data === '[DONE]') return
-      try { const parsed = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string } }> }; onToken(parsed.choices?.[0]?.delta?.content ?? '') } catch { /* ignore malformed event */ }
+      let parsed: { choices?: Array<{ delta?: { content?: string } }>; error?: { code?: string; message?: string } }
+      try {
+        parsed = JSON.parse(data) as {
+          choices?: Array<{ delta?: { content?: string } }>
+          error?: { code?: string; message?: string }
+        }
+      } catch {
+        continue
+      }
+      if (parsed.error) {
+        throw new Error(`${parsed.error.code ?? 'provider'}: ${parsed.error.message ?? 'stream failed'}`)
+      }
+      onToken(parsed.choices?.[0]?.delta?.content ?? '')
     }
   }
 }
