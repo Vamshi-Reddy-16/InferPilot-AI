@@ -258,7 +258,7 @@ class PostgresTelemetryStore:
 
     def __init__(self, dsn: str) -> None:
         try:
-            from psycopg_pool import ConnectionPool  # type: ignore[import-not-found]
+            from psycopg_pool import ConnectionPool
         except ImportError as exc:
             raise RuntimeError("install the postgres extra to use PostgreSQL telemetry") from exc
         self._pool = ConnectionPool(dsn, min_size=1, max_size=10, open=True)
@@ -376,11 +376,13 @@ class PostgresTelemetryStore:
                 request = cursor.fetchone()
                 if request is None:
                     return None
+                assert cursor.description is not None
                 columns = [item.name for item in cursor.description]
                 request_value = dict(zip(columns, request, strict=True))
                 cursor.execute(
                     "SELECT * FROM attempts WHERE request_id = %s ORDER BY id", (request_id,)
                 )
+                assert cursor.description is not None
                 attempt_columns = [item.name for item in cursor.description]
                 return {
                     "request": request_value,
@@ -413,6 +415,7 @@ class PostgresTelemetryStore:
                         "ORDER BY created_at DESC LIMIT %s OFFSET %s",
                         (tenant_id, bounded_limit, bounded_offset),
                     )
+                assert cursor.description is not None
                 columns = [item.name for item in cursor.description]
                 return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
 
@@ -426,10 +429,13 @@ class PostgresTelemetryStore:
                     cursor.execute("SELECT * FROM requests")
                 else:
                     cursor.execute("SELECT * FROM requests WHERE tenant_id = %s", (tenant_id,))
+                assert cursor.description is not None
                 columns = [item.name for item in cursor.description]
                 rows = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
                 cursor.execute("SELECT COUNT(*) FROM attempts")
-                attempts = cursor.fetchone()[0]
+                attempt_row = cursor.fetchone()
+                assert attempt_row is not None
+                attempts = attempt_row[0]
                 total = len(rows)
                 successes = sum(int(row["success"]) for row in rows)
                 return {
@@ -462,6 +468,7 @@ class PostgresTelemetryStore:
                     query += " AND tenant_id = %s"
                     params += (tenant_id,)
                 cursor.execute(query, params)
+                assert cursor.description is not None
                 columns = [item.name for item in cursor.description]
                 rows = [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
         buckets: dict[str, list[dict[str, Any]]] = {}

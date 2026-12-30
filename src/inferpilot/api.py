@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from inferpilot import __version__
@@ -101,6 +102,17 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
         version=__version__,
         description="Multi-provider LLM inference gateway. Live provider integrations are opt-in.",
     )
+    allowed_origins = [
+        origin.strip() for origin in settings.cors_allowed_origins.split(",") if origin.strip()
+    ]
+    if allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=allowed_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Content-Type", "X-API-Key", "X-Cache-Admin-Token", "X-Request-ID"],
+        )
 
     def principal_for(api_key: str | None) -> Principal:
         principal = keys.verify(api_key)
@@ -130,6 +142,9 @@ def create_app(providers: Optional[list[InferenceProvider]] = None) -> FastAPI:
                 span.set_attribute("http.request_id", request_id)
             response = await call_next(request)  # type: ignore[operator]
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     @app.get("/health", tags=["system"])

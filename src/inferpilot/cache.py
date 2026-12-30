@@ -3,10 +3,11 @@
 import hashlib
 import json
 import math
+import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 
 @dataclass(frozen=True)
@@ -95,10 +96,10 @@ class RedisCacheBackend:
     @classmethod
     def from_url(cls, url: str, prefix: str = "inferpilot:cache:") -> "RedisCacheBackend":
         try:
-            from redis import Redis  # type: ignore[import-not-found]
+            from redis import Redis
         except ImportError as exc:
             raise RuntimeError("install the redis extra to use Redis caching") from exc
-        return cls(Redis.from_url(url, decode_responses=True), prefix)
+        return cls(cast(RedisClient, Redis.from_url(url, decode_responses=True)), prefix)
 
     def get(self, key: str) -> CacheRecord | None:
         raw = self.client.get(self.prefix + key)
@@ -135,6 +136,25 @@ def cosine_similarity(left: tuple[float, ...], right: tuple[float, ...]) -> floa
     product = sum(a * b for a, b in zip(left, right, strict=True))
     magnitude = math.sqrt(sum(a * a for a in left) * sum(b * b for b in right))
     return product / magnitude if magnitude else 0.0
+
+
+def materially_different_prompt(left: str, right: str) -> bool:
+    """Reject high-risk semantic reuse before vector similarity is considered."""
+    number_pattern = r"\b\d+(?:\.\d+)?\b"
+    if re.findall(number_pattern, left) != re.findall(number_pattern, right):
+        return True
+    date_pattern = r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    date_pattern += r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|"
+    date_pattern += r"dec(?:ember)?)\b|\b\d{4}-\d{2}-\d{2}\b"
+    if re.findall(date_pattern, left.lower()) != re.findall(date_pattern, right.lower()):
+        return True
+    polarity = ("not", "never", "without", "don't", "do not", "no ")
+    if any(token in left.lower() for token in polarity) != any(
+        token in right.lower() for token in polarity
+    ):
+        return True
+    opposing = (("increase", "decrease"), ("include", "exclude"), ("before", "after"))
+    return any((a in left.lower()) != (a in right.lower()) for pair in opposing for a in pair)
 
 
 class CacheManager:
@@ -282,6 +302,9 @@ class CacheManager:
                 and record.embedding is not None
             )
             if not isolated:
+                self.stats.false_hit_rejections += 1
+                continue
+            if materially_different_prompt(prompt, record.prompt):
                 self.stats.false_hit_rejections += 1
                 continue
             similarity = cosine_similarity(query, record.embedding or ())

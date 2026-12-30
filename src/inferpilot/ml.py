@@ -8,6 +8,8 @@ until enough paired live observations are available.
 import hashlib
 import json
 import math
+import platform
+import sys
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -123,6 +125,7 @@ def _require_sklearn() -> dict[str, Any]:
         from sklearn.metrics import (
             accuracy_score,
             brier_score_loss,
+            f1_score,
             mean_absolute_error,
             mean_squared_error,
         )
@@ -143,6 +146,7 @@ def _require_sklearn() -> dict[str, Any]:
         "brier_score_loss": brier_score_loss,
         "mean_absolute_error": mean_absolute_error,
         "mean_squared_error": mean_squared_error,
+        "f1_score": f1_score,
     }
 
 
@@ -176,7 +180,7 @@ def train(
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     complexity_y = [str(labels[index]) for index in range(len(rows))]
-    complexity_logistic = tools["LogisticRegression"](max_iter=1000, random_state=config.seed)
+    complexity_logistic = tools["LogisticRegression"](max_iter=2000, random_state=config.seed)
     complexity_logistic.fit(train_x, [complexity_y[index] for index in train_indices])
     complexity_gradient = tools["GradientBoostingClassifier"](random_state=config.seed)
     complexity_gradient.fit(train_x.toarray(), [complexity_y[index] for index in train_indices])
@@ -207,6 +211,9 @@ def train(
         "test_observations": len(test_indices),
         "held_out_prompt_families": sorted({rows[index].prompt_family for index in test_indices}),
         "complexity_logistic_accuracy": tools["accuracy_score"](complexity_true, complexity_pred),
+        "complexity_logistic_f1_weighted": tools["f1_score"](
+            complexity_true, complexity_pred, average="weighted"
+        ),
         "complexity_logistic_brier": tools["brier_score_loss"](
             [
                 complexity_true[index] == complexity_logistic.classes_[0]
@@ -221,6 +228,19 @@ def train(
         ),
         "quality_mae": tools["mean_absolute_error"](
             [quality_y[index] for index in test_indices], quality_pred
+        ),
+        "quality_rmse": tools["mean_squared_error"](
+            [quality_y[index] for index in test_indices], quality_pred
+        )
+        ** 0.5,
+        "quality_residual_std": float(
+            math.sqrt(
+                sum(
+                    (quality_y[index] - quality_pred[position]) ** 2
+                    for position, index in enumerate(test_indices)
+                )
+                / max(1, len(test_indices) - 1)
+            )
         ),
         "latency_ridge_mae": tools["mean_absolute_error"](
             [latency_y[index] for index in test_indices], latency_pred
@@ -256,4 +276,17 @@ def train(
     }
     tools["dump"](bundle, output / "models.joblib")
     (output / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
+    manifest = {
+        "artifact": "models.joblib",
+        "dataset_fingerprint": metrics["dataset_fingerprint"],
+        "training_config": asdict(config),
+        "python_version": sys.version,
+        "platform": platform.platform(),
+        "train_observations": metrics["train_observations"],
+        "test_observations": metrics["test_observations"],
+        "metrics_file": "metrics.json",
+    }
+    (output / "training_manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
     return metrics

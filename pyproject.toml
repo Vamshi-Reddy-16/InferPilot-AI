@@ -48,7 +48,15 @@ observability = [
   "prometheus-client>=0.20,<1.0",
   "opentelemetry-api>=1.25,<2.0",
   "opentelemetry-sdk>=1.25,<2.0",
+  "opentelemetry-instrumentation-fastapi>=0.46b0,<1.0",
 ]
+infrastructure = [
+  "redis>=5.0,<6.0",
+  "psycopg[binary,pool]>=3.2,<4.0",
+  "SQLAlchemy>=2.0,<3.0",
+  "alembic>=1.13,<2.0",
+]
+loadtest = ["locust>=2.32,<3.0"]
 
 [project.scripts]
 inferpilot-evaluate = "inferpilot.evaluation.harness:main"

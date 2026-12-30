@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     context_compression: bool = False
     api_auth_required: bool = False
     api_admin_bootstrap_token: str | None = None
+    cors_allowed_origins: str = ""
     requests_per_minute: int = Field(default=120, gt=0)
     rate_limit_redis_url: str | None = None
     max_concurrent_requests: int = Field(default=32, gt=0)

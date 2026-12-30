@@ -58,14 +58,51 @@ def test_semantic_cache_rejects_wrong_isolation_and_accepts_quality_match() -> N
         "math",
         0.95,
     )
+
+
+def test_semantic_cache_rejects_materially_different_numbers_negation_and_dates() -> None:
+    class Embedder:
+        def encode(self, text: str) -> list[float]:
+            return [1.0, 0.0]
+
+    cache = CacheManager(semantic_enabled=True, similarity_threshold=0.9, embedder=Embedder())
+    cache.put(
+        "key",
+        {"answer": "cached"},
+        {},
+        "model-a",
+        "provider-a",
+        {"max_output_tokens": 32},
+        "tenant-a",
+        "Book 2 tickets on 2026-01-10.",
+        "travel",
+        1.0,
+    )
+    for prompt in (
+        "Book 3 tickets on 2026-01-10.",
+        "Do not book 2 tickets on 2026-01-10.",
+        "Book 2 tickets on 2026-02-10.",
+    ):
+        assert (
+            cache.get_semantic(
+                prompt,
+                "model-a",
+                "provider-a",
+                {"max_output_tokens": 32},
+                "tenant-a",
+                "travel",
+            )
+            is None
+        )
+    assert cache.snapshot()["false_hit_rejections"] == 3
     assert (
         cache.get_semantic(
-            "different math question",
+            "Book 2 tickets on 2026-01-10.",
             "model-a",
             "provider-a",
             {"max_output_tokens": 32},
             "tenant-a",
-            "math",
+            "travel",
         )
         is not None
     )

@@ -52,3 +52,4 @@ def test_phase9_telemetry_reports_and_ml_status_endpoints() -> None:
     assert client.get("/v1/metrics/timeseries").status_code == 200
     assert client.get("/v1/benchmarks/reports").status_code == 200
     assert client.get("/v1/ml/status").status_code == 200
+    assert client.get("/health").headers["X-Content-Type-Options"] == "nosniff"

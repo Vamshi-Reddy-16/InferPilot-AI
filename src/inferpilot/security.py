@@ -185,7 +185,7 @@ class RedisRateLimiter:
     @classmethod
     def from_url(cls, url: str, requests_per_minute: int) -> "RedisRateLimiter":
         try:
-            from redis import Redis  # type: ignore[import-not-found]
+            from redis import Redis
         except ImportError as exc:
             raise RuntimeError("install the cache extra to use Redis rate limiting") from exc
         return cls(Redis.from_url(url), requests_per_minute)
