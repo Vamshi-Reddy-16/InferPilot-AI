@@ -24,6 +24,15 @@ test('authenticated desktop Studio workflows use the running API', async ({ page
     await expect(page.getByRole('heading', { name: label })).toBeVisible({ timeout: 10000 })
   }
 
+  await page.goto('/')
+  await expect(page.getByText('Total requests', { exact: true })).toBeVisible()
+  await expect(page.getByText('Backend data unavailable', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('API error', { exact: false })).toHaveCount(0)
+
+  await page.goto('/models')
+  await expect(page.getByText('gemini-3.1-flash-lite', { exact: true })).toBeVisible()
+  await expect(page.getByText('mock-small', { exact: true })).toBeVisible()
+
   await page.goto('/routing')
   await page.getByRole('button', { name: 'Evaluate route' }).click()
   await expect(page.getByText('Selected model')).toBeVisible()
@@ -32,6 +41,7 @@ test('authenticated desktop Studio workflows use the running API', async ({ page
   await page.goto('/lab')
   await expect(page.getByText('trained', { exact: false })).toBeVisible()
   await expect(page.getByText('Complexity', { exact: false })).toBeVisible()
+  await expect(page.getByText(/expansion-v1\//).first()).toBeVisible()
 
   await page.goto('/cache')
   await page.getByPlaceholder('Admin token').fill('local-cache-admin')

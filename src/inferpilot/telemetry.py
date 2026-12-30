@@ -194,7 +194,14 @@ class TelemetryStore:
             rows = [dict(row) for row in db.execute("SELECT * FROM requests").fetchall()]
             if tenant_id is not None:
                 rows = [row for row in rows if row["tenant_id"] == tenant_id]
-            attempts = db.execute("SELECT COUNT(*) AS total_attempts FROM attempts").fetchone()
+            attempt_query = "SELECT COUNT(*) AS total_attempts FROM attempts"
+            attempt_params: tuple[object, ...] = ()
+            if tenant_id is not None:
+                attempt_query += (
+                    " WHERE request_id IN (SELECT request_id FROM requests WHERE tenant_id = ?)"
+                )
+                attempt_params = (tenant_id,)
+            attempts = db.execute(attempt_query, attempt_params).fetchone()
             total = len(rows)
             successes = sum(int(row["success"] or 0) for row in rows)
             return {
@@ -210,6 +217,7 @@ class TelemetryStore:
                     int(row["total_tokens"] or 0) for row in rows if row["success"]
                 ),
                 "attempts": int(attempts["total_attempts"] or 0),
+                "empty": total == 0,
             }
 
     async def timeseries(

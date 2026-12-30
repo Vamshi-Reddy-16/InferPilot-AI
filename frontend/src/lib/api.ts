@@ -10,13 +10,51 @@ export const auth = {
 
 const json = async <T>(path: string, options?: RequestInit): Promise<T> => {
   const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', ...(apiKey ? { 'X-API-Key': apiKey } : {}), ...(options?.headers ?? {}) } })
-  if (!response.ok) throw new Error(`${response.status}: ${await response.text()}`)
-  return response.json() as Promise<T>
+  const text = await response.text()
+  if (!response.ok) {
+    let detail = text
+    try {
+      const payload = JSON.parse(text) as { detail?: unknown; message?: unknown }
+      detail = String(payload.detail ?? payload.message ?? text)
+    } catch {
+      // Preserve the plain response when an upstream proxy returns non-JSON text.
+    }
+    const error = new Error(`API ${response.status} (${path}): ${detail}`)
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('inferpilot-api-error', { detail: { status: response.status, path, message: error.message } }))
+    throw error
+  }
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('inferpilot-api-ok'))
+  return JSON.parse(text) as T
+}
+
+export function normalizeMetrics(payload: unknown): MetricsSummary {
+  const candidate = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
+  const raw = candidate.data && typeof candidate.data === 'object'
+    ? candidate.data as Record<string, unknown>
+    : candidate.summary && typeof candidate.summary === 'object'
+      ? candidate.summary as Record<string, unknown>
+      : candidate
+  const numberOrNull = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null
+  return {
+    requests: numberOrNull(raw.requests ?? raw.total_requests) ?? 0,
+    successes: numberOrNull(raw.successes ?? raw.successful_requests) ?? 0,
+    failures: numberOrNull(raw.failures ?? raw.failed_requests) ?? 0,
+    success_rate: numberOrNull(raw.success_rate),
+    average_latency_ms: numberOrNull(raw.average_latency_ms ?? raw.avg_latency_ms),
+    median_latency_ms: numberOrNull(raw.median_latency_ms),
+    p50_latency_ms: numberOrNull(raw.p50_latency_ms),
+    p95_latency_ms: numberOrNull(raw.p95_latency_ms),
+    p99_latency_ms: numberOrNull(raw.p99_latency_ms),
+    total_estimated_cost_usd: numberOrNull(raw.total_estimated_cost_usd ?? raw.estimated_cost_usd),
+    successful_total_tokens: numberOrNull(raw.successful_total_tokens) ?? undefined,
+    attempts: numberOrNull(raw.attempts ?? raw.provider_attempts) ?? 0,
+    empty: raw.empty === true || (numberOrNull(raw.requests ?? raw.total_requests) ?? 0) === 0,
+  }
 }
 
 export const api = {
   health: () => json<{ status: string; version: string }>('/health'),
-  metrics: () => json<MetricsSummary>('/v1/metrics/summary'),
+  metrics: async () => normalizeMetrics(await json<unknown>('/v1/metrics/summary')),
   timeseries: () => json<TimeBucket[]>('/v1/metrics/timeseries?hours=24&bucket_minutes=60'),
   providers: () => json<ProviderStatus[]>('/v1/providers'),
   models: () => json<Model[]>('/v1/models'),
