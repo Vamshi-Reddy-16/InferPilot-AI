@@ -1,0 +1,39 @@
+{
+  "report_version": "phase10-rc1",
+  "generated_at": "2026-12-30",
+  "git_commit": "cf25fd1b3cafd173f3612842adb7301d2f3789e9",
+  "release_tag": "v1.0.0-rc.1",
+  "provider_calls_during_report_generation": 0,
+  "paid_spend_usd": 0.0,
+  "dataset": {
+    "source_kind": "sanitized local benchmark records",
+    "input_records": 218,
+    "valid_unique_observations": 200,
+    "excluded_provider_failures": 15,
+    "excluded_missing_quality_records": 2,
+    "prompt_families": 110,
+    "complete_paired_prompt_families": 90,
+    "incomplete_prompt_families": 20,
+    "fingerprint": "0f034b1bfd23cc670545507a46b96887af2efe5715726d9f9a957ba16ce5ef8a",
+    "models": ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
+    "tasks": ["instruction_following", "knowledge_reasoning", "mathematical_reasoning"],
+    "redistribution": "Only aggregate metadata and sanitized metrics are redistributed; prompts, responses, credentials, and raw records remain local."
+  },
+  "training": {
+    "command": "conda run -n inferpilot python scripts/train_phase10.py",
+    "artifact_path": "data/models/phase10/models.joblib",
+    "train_observations": 147,
+    "test_observations": 53,
+    "grouped_by": "prompt_family",
+    "seed": 20261229,
+    "preprocessing_fit_scope": "training partition only",
+    "complexity_labels": "weak supervision from dataset metadata, prompt length, and task structure"
+  },
+  "routing_replay": {
+    "command": "conda run -n inferpilot python scripts/phase10_validation.py",
+    "type": "offline replay of real observations",
+    "held_out_paired_prompt_families": 25,
+    "provider_calls": 0,
+    "raw_responses_redistributed": false
+  }
+}
