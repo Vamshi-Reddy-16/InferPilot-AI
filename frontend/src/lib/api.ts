@@ -20,7 +20,10 @@ const json = async <T>(path: string, options?: RequestInit): Promise<T> => {
       // Preserve the plain response when an upstream proxy returns non-JSON text.
     }
     const error = new Error(`API ${response.status} (${path}): ${detail}`)
-    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('inferpilot-api-error', { detail: { status: response.status, path, message: error.message } }))
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('inferpilot-api-error', { detail: { status: response.status, path, message: error.message } }))
+      if (response.status === 401) window.dispatchEvent(new CustomEvent('inferpilot-auth-invalid'))
+    }
     throw error
   }
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('inferpilot-api-ok'))
@@ -69,7 +72,11 @@ export const api = {
 
 export async function streamChat(payload: Record<string, unknown>, onToken: (token: string) => void, signal: AbortSignal): Promise<void> {
   const response = await fetch('/v1/chat/completions', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...(apiKey ? { 'X-API-Key': apiKey } : {}) }, body: JSON.stringify({ ...payload, stream: true }) })
-  if (!response.ok || !response.body) throw new Error(`${response.status}: ${await response.text()}`)
+  if (!response.ok || !response.body) {
+    const detail = await response.text()
+    if (response.status === 401 && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('inferpilot-auth-invalid'))
+    throw new Error(`${response.status}: ${detail}`)
+  }
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ''
   while (true) {
     const { value, done } = await reader.read(); if (done) break

@@ -13,10 +13,19 @@ const pages = [
 
 test('authenticated desktop Studio workflows use the running API', async ({ page }) => {
   await page.goto('/')
+  await page.evaluate(() => window.sessionStorage.setItem('inferpilot_api_key', 'ipk_stale-browser-key'))
+  await page.reload()
+  await expect(page.getByText('Sign in to InferPilot Studio', { exact: true })).toBeVisible({ timeout: 10000 })
   await expect(page.getByText('Sign in to InferPilot Studio', { exact: true })).toBeVisible()
+  const metricsRequest = page.waitForRequest((request) => request.url().includes('/v1/metrics/summary'))
+  const metricsResponse = page.waitForResponse((response) => response.url().includes('/v1/metrics/summary'))
   await page.getByLabel('API key').fill(process.env.INFERPILOT_TEST_API_KEY ?? '')
   await page.getByRole('button', { name: 'Continue' }).click()
-    await expect(page.getByRole('heading', { name: 'Good morning, operator.' })).toBeVisible()
+  const request = await metricsRequest
+  const metricsResponseResult = await metricsResponse
+  expect(request.headers()['x-api-key']).toMatch(/^ipk_/)
+  expect(metricsResponseResult.status()).toBe(200)
+  await expect(page.getByRole('heading', { name: 'Good morning, operator.' })).toBeVisible()
 
   for (const [label, path] of pages) {
     await page.goto(path)
@@ -28,6 +37,10 @@ test('authenticated desktop Studio workflows use the running API', async ({ page
   await expect(page.getByText('Total requests', { exact: true })).toBeVisible()
   await expect(page.getByText('Backend data unavailable', { exact: true })).toHaveCount(0)
   await expect(page.getByText('API error', { exact: false })).toHaveCount(0)
+  const refreshedMetrics = page.waitForResponse((response) => response.url().includes('/v1/metrics/summary'))
+  await page.reload()
+  expect((await refreshedMetrics).status()).toBe(200)
+  await expect(page.getByText('Total requests', { exact: true })).toBeVisible()
 
   await page.goto('/models')
   await expect(page.getByText('gemini-3.1-flash-lite', { exact: true })).toBeVisible()
